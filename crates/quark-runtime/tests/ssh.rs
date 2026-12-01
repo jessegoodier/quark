@@ -131,12 +131,30 @@ async fn tmux_sessions_over_ssh_survive_the_connection() {
         ],
         env: [("GREETING".to_string(), "hi there".to_string())].into(),
         size: TermSize { cols: 100, rows: 30 },
+        host: None,
     };
     let s = tmux.create(&spec).await.unwrap();
     // A second backend over a new "connection" sees the same session.
     let again = TmuxSessions::with_socket(ssh(dir.path(), "box"), &socket);
     wait_for(&again, &s.id, "ready hi there").await;
+    // Attaching polls the screen: the history first, then repaints.
+    let mut stream = tmux.attach(&s.id).await.unwrap();
+    let first = stream.next().await;
+    assert!(
+        matches!(&first, Some(quark_core::session::Output::Bytes { data }) if String::from_utf8_lossy(data).contains("ready hi there")),
+        "{first:?}"
+    );
     again.input(&s.id, b"hello 'q'\r").await.unwrap();
+    let mut seen = String::new();
+    for _ in 0..20 {
+        if let Some(quark_core::session::Output::Bytes { data }) = stream.next().await {
+            seen = String::from_utf8_lossy(&data).into_owned();
+            if seen.contains("got:hello") {
+                break;
+            }
+        }
+    }
+    assert!(seen.contains("got:hello 'q'"), "{seen}");
     wait_for(&tmux, &s.id, "got:hello 'q'").await;
     let snap = tmux.snapshot(&s.id).await.unwrap();
     assert_eq!(
@@ -150,6 +168,18 @@ async fn tmux_sessions_over_ssh_survive_the_connection() {
     assert!(listed.iter().any(|i| i.name == "sub-web" && i.alive));
 
     tmux.input(&s.id, b"bye\r").await.unwrap();
+    let mut ended = false;
+    for _ in 0..20 {
+        match stream.next().await {
+            Some(quark_core::session::Output::Exited { .. }) => {
+                ended = true;
+                break;
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    assert!(ended, "the polled stream reports the exit");
     let mut exited = None;
     for _ in 0..50 {
         let l = tmux.list().await.unwrap();
@@ -162,6 +192,11 @@ async fn tmux_sessions_over_ssh_survive_the_connection() {
     // tmux records the exit status on a best-effort basis; when it has one,
     // it is the process's.
     assert!(matches!(exited, Some(Some(5)) | Some(None)), "{exited:?}");
+    // A relaunch under the same name replaces the ended session; a live
+    // one is refused.
+    let s = tmux.create(&spec).await.unwrap();
+    wait_for(&tmux, &s.id, "ready hi there").await;
+    assert!(tmux.create(&spec).await.is_err());
     tmux.kill(&s.id).await.unwrap();
     tmux.kill(&s.id).await.unwrap();
     assert!(tmux

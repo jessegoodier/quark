@@ -51,27 +51,48 @@ pub trait Spawner: Send + Sync {
     async fn has(&self, host: &HostId, project: &ProjectId, task: &TaskId) -> Result<bool>;
 }
 
-/// The supervisor of this host. Placements on other hosts are refused
-/// until their runtimes land.
+/// This machine's supervisor, which also runs workers on the worker hosts
+/// it serves (`docs/engine/remote-workers.md`). Placements on any other
+/// host are refused.
 pub struct LocalSpawner {
     pub host: HostId,
     pub supervisor: Arc<Supervisor>,
+    /// Worker hosts this supervisor's sessions and worktrees reach.
+    pub remotes: Arc<std::sync::RwLock<std::collections::BTreeSet<HostId>>>,
+}
+
+impl LocalSpawner {
+    pub fn new(host: HostId, supervisor: Arc<Supervisor>) -> Self {
+        Self {
+            host,
+            supervisor,
+            remotes: Arc::default(),
+        }
+    }
+
+    fn serves(&self, host: &HostId) -> bool {
+        host == &self.host || self.remotes.read().unwrap().contains(host)
+    }
 }
 
 #[async_trait]
 impl Spawner for LocalSpawner {
-    async fn spawn(&self, host: &HostId, request: SpawnRequest) -> Result<()> {
-        if host != &self.host {
+    async fn spawn(&self, host: &HostId, mut request: SpawnRequest) -> Result<()> {
+        if !self.serves(host) {
             return Err(CoreError::Unsupported(format!("spawning on host {host}")));
         }
+        request.assignment.host = (host != &self.host).then(|| host.clone());
         self.supervisor.spawn(request).await.map(drop)
     }
 
     async fn has(&self, host: &HostId, project: &ProjectId, task: &TaskId) -> Result<bool> {
-        if host != &self.host {
+        if !self.serves(host) {
             return Err(CoreError::Unsupported(format!("host {host}")));
         }
-        Ok(self.supervisor.task(project, task).is_some())
+        Ok(self
+            .supervisor
+            .task(project, task)
+            .is_some_and(|(_, w)| w.assignment.host.as_ref().unwrap_or(&self.host) == host))
     }
 }
 
@@ -188,6 +209,9 @@ struct State {
     known: HashSet<Key>,
     /// Running tasks and the host they run on, from task transitions.
     active: HashMap<Key, HostId>,
+    /// Where each task was last placed. Task events carry the recording
+    /// host (this machine's supervisor), not the worker host it runs on.
+    placed: HashMap<Key, HostId>,
     samples: HashMap<HostId, HostSample>,
     /// Hosts with an open unhealthy decision.
     reported: HashSet<HostId>,
@@ -221,10 +245,13 @@ impl State {
         if kind == kinds::TASK {
             match e.decode::<TaskEvent>() {
                 Ok(TaskEvent::Started { .. }) => {
-                    self.active.insert(key, e.host.clone());
+                    let host = self.placed.get(&key).cloned();
+                    self.active
+                        .insert(key, host.unwrap_or_else(|| e.host.clone()));
                 }
                 Ok(TaskEvent::Completed | TaskEvent::Failed { .. } | TaskEvent::Cancelled) => {
                     self.active.remove(&key);
+                    self.placed.remove(&key);
                 }
                 _ => {}
             }
@@ -265,6 +292,7 @@ impl State {
             }
             DispatchEvent::Held { reason, .. } => p.held = Some(reason),
             DispatchEvent::Placed { host, .. } => {
+                self.placed.insert(key.clone(), host.clone());
                 if let Stage::Chosen { choice } = &p.stage {
                     p.stage = Stage::Placed {
                         choice: choice.clone(),
@@ -844,6 +872,8 @@ impl Dispatcher {
                 isolation: r.isolation,
                 policy: r.policy.clone(),
                 env,
+                // The spawner says whether the host is this machine.
+                host: None,
             },
         };
         let (project, task) = key;

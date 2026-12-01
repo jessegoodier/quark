@@ -22,11 +22,15 @@ pub mod fs;
 mod local;
 pub mod probe;
 pub mod quote;
+mod routed;
 mod ssh;
 mod tmux;
+mod worktrees;
 
 pub use exec::{connect, Cmd, Exec, Options, Output, RuntimeSpec};
 pub use local::LocalRuntime;
 pub use probe::Probe;
+pub use routed::RoutedSessions;
 pub use ssh::{SshRuntime, SshTarget};
 pub use tmux::{TmuxSessions, DEFAULT_SOCKET as TMUX_SOCKET};
+pub use worktrees::{CloneWorktrees, RoutedWorktrees};

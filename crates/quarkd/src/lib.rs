@@ -68,6 +68,7 @@ pub mod triage;
 pub mod update;
 pub mod update_install;
 pub mod usage;
+pub mod worker_hosts;
 pub mod worktree;
 
 use std::sync::Arc;
@@ -178,6 +179,31 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
             Some(d)
         }
         None => None,
+    };
+    // Workers may also run on the hosts in `<home>/hosts.yaml`.
+    let worker_hosts = match (&native, &dispatch) {
+        (Some(n), Some(d)) => {
+            let wiring = worker_hosts::Wiring {
+                sessions: n.sessions.clone(),
+                worktrees: n.worktrees.clone(),
+                registry: Arc::new(quark_hosts::EventHosts::new(
+                    Arc::new(events.clone()),
+                    host(),
+                )),
+                remotes: d.worker_hosts(),
+                upstream: config.listen,
+                places: n.places.clone(),
+                log: Arc::new(events.clone()),
+            };
+            match worker_hosts::WorkerHosts::start(&config.home, wiring).await {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "worker hosts not started");
+                    None
+                }
+            }
+        }
+        _ => None,
     };
     let engine: Arc<dyn EngineAdapter> = match (&native, &dispatch) {
         (Some(n), Some(d)) => Arc::new(
@@ -507,6 +533,9 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
     }
     if let Some(n) = native {
         n.stop();
+    }
+    if let Some(w) = worker_hosts {
+        w.stop();
     }
     if let Some(t) = telemetry {
         t.stop();

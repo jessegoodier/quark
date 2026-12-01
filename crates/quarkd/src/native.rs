@@ -21,9 +21,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use quark_core::harness::HarnessManifest;
-use quark_core::{EventLog, WorktreeProvider};
+use quark_core::EventLog;
 use quark_harness::ManifestRegistry;
 use quark_isolation::HostIsolation;
+use quark_runtime::{RoutedSessions, RoutedWorktrees};
 use quark_sessions::pty::PtyClient;
 use quark_supervisor::{Conversations, Supervisor, WorkerUrls};
 use quark_transcript::{locate_since, SessionFormat, SessionRoots};
@@ -53,6 +54,12 @@ pub fn ptyd_command() -> (PathBuf, Vec<&'static str>) {
 /// A running native supervisor.
 pub struct NativeSupervision {
     pub supervisor: Arc<Supervisor>,
+    /// The supervisor's terminals, by host.
+    pub sessions: Arc<RoutedSessions>,
+    /// The supervisor's worktrees, by host.
+    pub worktrees: Arc<RoutedWorktrees>,
+    /// Where the supervisor launches workers on worker hosts.
+    pub places: crate::worker_hosts::Places,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -77,8 +84,13 @@ impl NativeSupervision {
             Err(e) => tracing::warn!(error = %e, "the PTY supervisor did not answer hello"),
         }
         let pool = crate::native_worktrees::pool(log.clone(), host.clone()).await;
-        let worktrees: Arc<dyn WorktreeProvider> =
-            Arc::new(TreehouseProvider::new(pool).with_events(log.clone(), host.clone()));
+        // Workers on worker hosts get their terminals and clones there
+        // ([`crate::worker_hosts`]); everything else stays on this machine.
+        let worktrees = Arc::new(RoutedWorktrees::new(Arc::new(
+            TreehouseProvider::new(pool).with_events(log.clone(), host.clone()),
+        )));
+        let sessions = Arc::new(RoutedSessions::new(Arc::new(sessions)));
+        let places = crate::worker_hosts::Places::default();
         let (manifests, errors) = ManifestRegistry::load(&config.home.join("harnesses"));
         for e in errors {
             tracing::warn!(path = %e.path.display(), error = %e.error, "harness manifest skipped");
@@ -91,13 +103,14 @@ impl NativeSupervision {
             Supervisor::open(
                 log,
                 Arc::new(manifests),
-                worktrees,
-                Arc::new(sessions),
+                worktrees.clone(),
+                sessions.clone(),
                 Arc::new(HostIsolation::detect().await),
                 sup_config,
             )
             .await?
             .with_conversations(Arc::new(Transcripts::from_env()))
+            .with_hosts(Arc::new(places.clone()))
             .with_secrets(Arc::new(crate::secrets::Keychain::default()))
             .with_memory(Arc::new(crate::beads::WorkerMemory::new(
                 std::env::var_os("QUARK_BD").map(Into::into),
@@ -107,7 +120,13 @@ impl NativeSupervision {
         let orphans = supervisor.recover().await?;
         tracing::info!(socket = %socket.display(), orphans, "native supervisor running");
         let task = tokio::spawn(supervisor.clone().run(TICK));
-        Ok(Self { supervisor, task })
+        Ok(Self {
+            supervisor,
+            sessions,
+            worktrees,
+            places,
+            task,
+        })
     }
 
     /// The worker protocol's routes, to nest under [`WORKER_PREFIX`].
