@@ -19,6 +19,8 @@ pub enum MemoryProposalState {
     Proposed,
     Accepted,
     Rejected,
+    /// Filed as an issue instead: it was work, not a fact to keep.
+    Filed,
 }
 
 /// What a learning rests on.
@@ -79,6 +81,9 @@ pub struct MemoryProposal {
     pub decided_by: Option<String>,
     /// The entry it became, once accepted.
     pub entry: Option<MemoryEntry>,
+    /// The issue it was filed as, once filed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_id: Option<String>,
 }
 
 /// Accept a memory proposal, optionally edited.
@@ -109,6 +114,27 @@ pub enum MemoryScope {
     /// Anyone working in the repo: kept as Project memory, and the
     /// coordinator is asked for a pull request adding it to `AGENTS.md`.
     Repo,
+}
+
+/// File a memory proposal as an issue in the Project's Beads database: it
+/// describes work to do, not a fact to keep.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct FileMemoryProposal {
+    /// The issue's title; absent means the start of the proposal's text.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The text to file instead of the proposed one.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// `bug`, `task`, `feature` or `chore`; `task` when absent.
+    #[serde(default)]
+    pub issue_type: Option<String>,
+    /// 0 (highest) to 4; 2 when absent.
+    #[serde(default)]
+    pub priority: Option<u8>,
+    /// Who is filing it, as for [`AcceptMemoryProposal::decided_by`].
+    #[serde(default)]
+    pub decided_by: Option<String>,
 }
 
 /// Reject a memory proposal.

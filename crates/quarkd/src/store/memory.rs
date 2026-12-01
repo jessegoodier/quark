@@ -47,13 +47,14 @@ const FINISHED: [TaskState; 4] = [
 ];
 
 const PROPOSAL_SELECT: &str = "SELECT id, project_id, text, evidence, source, state, proposed_at, \
-                               decided_at, decided_by, entry FROM memory_proposals";
+                               decided_at, decided_by, entry, issue_id FROM memory_proposals";
 
 fn state_str(s: MemoryProposalState) -> &'static str {
     match s {
         MemoryProposalState::Proposed => "proposed",
         MemoryProposalState::Accepted => "accepted",
         MemoryProposalState::Rejected => "rejected",
+        MemoryProposalState::Filed => "filed",
     }
 }
 
@@ -86,6 +87,7 @@ fn proposal_from_row(r: &Row) -> rusqlite::Result<MemoryProposal> {
         state: match r.get::<_, String>(5)?.as_str() {
             "accepted" => MemoryProposalState::Accepted,
             "rejected" => MemoryProposalState::Rejected,
+            "filed" => MemoryProposalState::Filed,
             _ => MemoryProposalState::Proposed,
         },
         proposed_at: r.get(6)?,
@@ -101,6 +103,7 @@ fn proposal_from_row(r: &Row) -> rusqlite::Result<MemoryProposal> {
             })?),
             None => None,
         },
+        issue_id: r.get(10)?,
     })
 }
 
@@ -174,6 +177,7 @@ impl Store {
                 decided_at: None,
                 decided_by: None,
                 entry: None,
+                issue_id: None,
             };
             let inserted = tx.execute(
                 "INSERT INTO memory_proposals (id, project_id, task_id, task_event_id, text,
@@ -273,6 +277,31 @@ impl Store {
             Ok(proposal)
         })
     }
+
+    /// Records a proposal filed as the issue `issue_id`, emitting
+    /// `memory.filed`. Conflicts when the proposal is already decided.
+    pub fn file_memory_proposal(
+        &self,
+        project_id: &str,
+        id: &str,
+        decided_by: &str,
+        text: Option<String>,
+        issue_id: &str,
+    ) -> Result<MemoryProposal> {
+        self.write(|tx, events| {
+            let old = undecided(tx, project_id, id)?;
+            let proposal = MemoryProposal {
+                text: text.unwrap_or_else(|| old.text.clone()),
+                state: MemoryProposalState::Filed,
+                decided_at: Some(now_rfc3339()),
+                decided_by: Some(decided_by.to_string()),
+                issue_id: Some(issue_id.to_string()),
+                ..old
+            };
+            decide(tx, events, &proposal, EventType::MemoryFiled)?;
+            Ok(proposal)
+        })
+    }
 }
 
 /// The proposal, while it is still awaiting review.
@@ -296,7 +325,7 @@ fn decide(
     let entry = p.entry.as_ref().map(serde_json::to_string).transpose()?;
     tx.execute(
         "UPDATE memory_proposals SET text = ?2, state = ?3, decided_at = ?4, decided_by = ?5,
-             entry = ?6
+             entry = ?6, issue_id = ?7
          WHERE id = ?1",
         params![
             p.id,
@@ -304,7 +333,8 @@ fn decide(
             state_str(p.state),
             p.decided_at,
             p.decided_by,
-            entry
+            entry,
+            p.issue_id
         ],
     )?;
     append_event(
@@ -444,6 +474,41 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn a_filed_proposal_names_its_issue() {
+        let (store, project, task) = setup(TaskState::Done);
+        store
+            .apply_status(
+                &task,
+                0,
+                &[line("learned", "the gateway needs an override")],
+                1,
+            )
+            .unwrap();
+        let made = propose_pending(&store, &project);
+        let id = &made[0].id;
+        let seq = store.last_seq().unwrap();
+
+        let filed = store
+            .file_memory_proposal(&project, id, "matt", None, "qk-12")
+            .unwrap();
+        assert_eq!(filed.state, MemoryProposalState::Filed);
+        assert_eq!(filed.issue_id.as_deref(), Some("qk-12"));
+        assert_eq!(filed.text, "the gateway needs an override");
+        assert_eq!(store.get_memory_proposal(&project, id).unwrap(), filed);
+        let events = store.events_after(seq, 10).unwrap();
+        assert_eq!(events[0].event_type, EventType::MemoryFiled);
+        assert_eq!(events[0].payload["issue_id"], "qk-12");
+        assert!(matches!(
+            store.file_memory_proposal(&project, id, "matt", None, "qk-13"),
+            Err(StoreError::Conflict(_))
+        ));
+        assert!(matches!(
+            store.reject_memory_proposal(&project, id, "matt"),
+            Err(StoreError::Conflict(_))
+        ));
     }
 
     #[test]

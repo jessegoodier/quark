@@ -50,7 +50,7 @@ export function IssueDraftDrawer({ pid, beads, issues, seed, onClose, onCreated 
     finally { setBusy(false); }
   };
 
-  // Started from elsewhere with text ("Turn into an issue"): send it as the first message, once.
+  // Started from elsewhere with text: send it as the first message, once.
   const seeded = useRef(false);
   useEffect(() => {
     if (!seed || seeded.current) return;

@@ -2,7 +2,7 @@ import { enc, req } from "./client";
 
 // Project memory (journey J8, quark#29): learnings from finished tasks, reviewed as proposals.
 export type MemorySource = "worker" | "coordinator";
-export type MemoryProposalState = "proposed" | "accepted" | "rejected";
+export type MemoryProposalState = "proposed" | "accepted" | "rejected" | "filed";
 export interface MemoryEvidence {
   task_id?: string | null; task_title?: string | null; pull_request_url?: string | null; files: string[];
 }
@@ -19,12 +19,18 @@ export interface MemoryProposal {
   state: MemoryProposalState; proposed_at: string; decided_at?: string | null; decided_by?: string | null;
   /** Set once accepted. */
   entry?: MemoryEntry | null;
+  /** The issue it was filed as, once filed. */
+  issue_id?: string | null;
 }
 /** Who should know: this Project (its Beads memories, or `memory/` without Beads), all of the user's
  * Projects (user-level memory), or anyone working in the repo (also asks the coordinator for a PR to AGENTS.md). */
 export type MemoryScope = "project" | "user" | "repo";
 export interface AcceptMemoryProposal { text?: string | null; decided_by?: string | null; scope?: MemoryScope | null }
 export interface RejectMemoryProposal { decided_by?: string | null }
+/** Absent fields default: the title to the text's first sentence, the type to `task`, the priority to 2. */
+export interface FileMemoryProposal {
+  title?: string | null; text?: string | null; issue_type?: string | null; priority?: number | null; decided_by?: string | null;
+}
 /** A Project repo commit that touched `memory/`, with its diff there. */
 export interface MemoryCommit { commit: string; subject: string; author?: string | null; date?: string | null; patch: string }
 /** One file of user-level memory (`~/.quark/memory/`), which every Project's coordinator reads. */
@@ -43,6 +49,9 @@ export const memoryApi = {
     req<MemoryProposal>("POST", `/v1/projects/${enc(pid)}/memory/proposals/${enc(id)}:accept`, body),
   rejectMemoryProposal: (pid: string, id: string, body: RejectMemoryProposal = {}) =>
     req<MemoryProposal>("POST", `/v1/projects/${enc(pid)}/memory/proposals/${enc(id)}:reject`, body),
+  /** Files the proposal as an issue in the Project's Beads database and returns it, closed as filed. */
+  fileMemoryProposal: (pid: string, id: string, body: FileMemoryProposal = {}) =>
+    req<MemoryProposal>("POST", `/v1/projects/${enc(pid)}/memory/proposals/${enc(id)}:file`, body),
   memory: (pid: string) => req<MemoryEntry[]>("GET", `/v1/projects/${enc(pid)}/memory`),
   /** What an entry's `commit` links to. */
   memoryCommit: (pid: string, commit: string) => req<MemoryCommit>("GET", `/v1/projects/${enc(pid)}/memory/commits/${enc(commit)}`),

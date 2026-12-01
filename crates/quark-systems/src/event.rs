@@ -70,6 +70,10 @@ pub enum EventType {
     /// A proposal was rejected; payload is the [`MemoryProposal`](crate::MemoryProposal)(crate::MemoryProposal).
     #[serde(rename = "memory.rejected")]
     MemoryRejected,
+    /// A proposal was filed as an issue instead; payload is the
+    /// [`MemoryProposal`](crate::MemoryProposal) with its `issue_id`.
+    #[serde(rename = "memory.filed")]
+    MemoryFiled,
     /// A Project's Beads database changed state; payload is a [`BeadsStatus`](crate::BeadsStatus).
     #[serde(rename = "beads.status")]
     BeadsStatus,
@@ -90,7 +94,7 @@ pub enum EventType {
 }
 
 impl EventType {
-    pub const ALL: [EventType; 27] = [
+    pub const ALL: [EventType; 28] = [
         EventType::ProjectUpdated,
         EventType::ProjectDeleted,
         EventType::TaskCreated,
@@ -113,6 +117,7 @@ impl EventType {
         EventType::MemoryProposed,
         EventType::MemoryAccepted,
         EventType::MemoryRejected,
+        EventType::MemoryFiled,
         EventType::BeadsStatus,
         EventType::BeadsChanged,
         EventType::IssueDraftUpdated,
@@ -144,6 +149,7 @@ impl EventType {
             EventType::MemoryProposed => "memory.proposed",
             EventType::MemoryAccepted => "memory.accepted",
             EventType::MemoryRejected => "memory.rejected",
+            EventType::MemoryFiled => "memory.filed",
             EventType::BeadsStatus => "beads.status",
             EventType::BeadsChanged => "beads.changed",
             EventType::IssueDraftUpdated => "issue_draft.updated",

@@ -84,6 +84,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     migration!("0036_worker_questions_with_coordinator", additive),
     migration!("0037_task_host", additive),
     migration!("0038_credentials", additive),
+    migration!("0039_memory_proposal_issue", additive),
 ];
 
 /// The schema version a fully migrated database has.

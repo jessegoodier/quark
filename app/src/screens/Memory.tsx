@@ -12,7 +12,7 @@ import {
   api, BeadsMemory, Issue, MemoryCommit, MemoryEntry, MemoryEvidence, MemoryProposal, MemoryScope, NotAvailable, UserMemoryEntry,
 } from "../api";
 import { go, href } from "../nav";
-import { loadBeads, setIssueSeed, upsertMemoryProposal, useStore } from "../store";
+import { loadBeads, upsertMemoryProposal, useStore } from "../store";
 import { nextAfterAnswer, step } from "../inbox";
 import { pendingProposals, prLabel, promotedCopy, sortEntries } from "../memory";
 import { isDecision, scopeChoices, statusLabel } from "../issues";
@@ -311,10 +311,19 @@ function ProposalDetail({ m, beadsReady, scopes, actions, armed, onReject, onDec
       setBusy(false);
     }
   };
-  // Work rather than knowledge: draft it as an issue instead. The proposal stays to review.
-  const toIssue = () => {
-    setIssueSeed({ project_id: m.project_id, text: text.trim() });
-    go({ name: "issues", project: m.project_id });
+  // Work rather than knowledge: file it as an issue instead, which closes the proposal.
+  const toIssue = async () => {
+    if (busy || !text.trim()) return;
+    setBusy(true); setErr(null);
+    const by = user.trim();
+    saveUser(by);
+    try {
+      onDecided(await api.fileMemoryProposal(m.project_id, m.id, { decided_by: by || null, ...(edited ? { text: text.trim() } : {}) }));
+    } catch (e) {
+      if (e instanceof NotAvailable) setUnavailable(true);
+      else setErr(errText(e));
+      setBusy(false);
+    }
   };
   useEffect(() => {
     actions.current = { edit: () => box.current?.focus(), accept: () => void decide(true), reject: () => void decide(false) };
@@ -348,7 +357,7 @@ function ProposalDetail({ m, beadsReady, scopes, actions, armed, onReject, onDec
           </fieldset>
           <div className="mem-actions">
             <button className="btn big primary" type="submit" disabled={busy || !text.trim()}>{busy ? "Saving…" : edited ? "Accept edited" : "Accept"}</button>
-            {beadsReady && <button className="btn big" type="button" disabled={busy || !text.trim()} onClick={toIssue}>Turn into an issue</button>}
+            {beadsReady && <button className="btn big" type="button" disabled={busy || !text.trim()} onClick={() => void toIssue()} data-testid="memory-file">File as issue</button>}
             <button className={"btn big" + (armed ? " danger" : " quiet")} type="button" disabled={busy} onClick={onReject} data-testid="memory-reject">
               {armed ? "Reject? Press x again" : "Reject"}
             </button>
