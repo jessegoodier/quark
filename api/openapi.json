@@ -4435,6 +4435,96 @@
         }
       }
     },
+    "/v1/projects/{id}/memory/proposals/{proposal_id}:file": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "File a memory proposal as an issue instead.",
+        "description": "For a proposal that describes work to do (a bug, a follow-up, a cleanup)\nrather than a fact to keep: one issue is created in the Project's Beads\ndatabase from its text and evidence, and the proposal closes as `filed`\nwith the issue's id. The filed proposal is returned and also arrives as a\n`memory.filed` event.",
+        "operationId": "file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "description": "Memory proposal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileMemoryProposal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The issue is created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`already_decided`, or `no_beads`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`beads_failed`: no issue was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects/{id}/memory/proposals/{proposal_id}:reject": {
       "post": {
         "tags": [
@@ -10755,6 +10845,7 @@
           "memory.proposed",
           "memory.accepted",
           "memory.rejected",
+          "memory.filed",
           "beads.status",
           "beads.changed",
           "issue_draft.updated",
@@ -10909,6 +11000,49 @@
           "type_changed",
           "untracked"
         ]
+      },
+      "FileMemoryProposal": {
+        "type": "object",
+        "description": "File a memory proposal as an issue in the Project's Beads database: it\ndescribes work to do, not a fact to keep.",
+        "properties": {
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who is filing it, as for [`AcceptMemoryProposal::decided_by`]."
+          },
+          "issue_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`bug`, `task`, `feature` or `chore`; `task` when absent."
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0 (highest) to 4; 2 when absent.",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text to file instead of the proposed one."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue's title; absent means the start of the proposal's text."
+          }
+        }
       },
       "Finding": {
         "type": "object",
@@ -12766,6 +12900,13 @@
           "id": {
             "type": "string"
           },
+          "issue_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue it was filed as, once filed."
+          },
           "project_id": {
             "type": "string"
           },
@@ -12790,7 +12931,8 @@
         "enum": [
           "proposed",
           "accepted",
-          "rejected"
+          "rejected",
+          "filed"
         ]
       },
       "MemoryScope": {

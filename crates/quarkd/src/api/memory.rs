@@ -9,8 +9,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use quark_systems::{
-    AcceptMemoryProposal, ErrorBody, MemoryCommit, MemoryEntry, MemoryProposal,
-    MemoryProposalState, MemoryScope, PromoteMemoryEntry, RejectMemoryProposal, UserMemoryEntry,
+    AcceptMemoryProposal, DraftIssue, ErrorBody, FileMemoryProposal, MemoryCommit, MemoryEntry,
+    MemoryProposal, MemoryProposalState, MemoryScope, PromoteMemoryEntry, RejectMemoryProposal,
+    UserMemoryEntry,
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -69,13 +70,14 @@ pub async fn proposal_action(
         return Err(ApiError::new(
             StatusCode::METHOD_NOT_ALLOWED,
             "method_not_allowed",
-            "use POST .../memory/proposals/{proposal_id}:accept or :reject",
+            "use POST .../memory/proposals/{proposal_id}:accept, :reject or :file",
         ));
     };
     let path = Path((project_id, id.to_string()));
     match action {
         "accept" => accept(state, path, Json(parse_body(&body)?)).await,
         "reject" => reject(state, path, Json(parse_body(&body)?)).await,
+        "file" => file(state, path, Json(parse_body(&body)?)).await,
         _ => Err(ApiError::not_found()),
     }
 }
@@ -346,6 +348,139 @@ pub async fn reject(
     ))
 }
 
+/// Most characters of a title taken from a proposal's text.
+const MAX_TITLE_CHARS: usize = 100;
+
+/// A title from `text`: its first sentence or line, cut short.
+fn title_of(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let sentence = line
+        .char_indices()
+        .find(|&(i, c)| c == '.' && line[i + 1..].starts_with(' '))
+        .map_or(line, |(i, _)| &line[..i]);
+    if sentence.chars().count() <= MAX_TITLE_CHARS {
+        return sentence.to_string();
+    }
+    let cut: String = sentence.chars().take(MAX_TITLE_CHARS - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// The issue's description: the text, then where it was learned.
+fn issue_description(text: &str, p: &MemoryProposal) -> String {
+    let mut out = text.to_string();
+    let ev = &p.evidence;
+    let mut from = Vec::new();
+    if let Some(t) = ev.task_title.as_deref().or(ev.task_id.as_deref()) {
+        from.push(format!("task: {t}"));
+    }
+    if let Some(pr) = &ev.pull_request_url {
+        from.push(format!("pull request: {pr}"));
+    }
+    if !ev.files.is_empty() {
+        from.push(format!("files: {}", ev.files.join(", ")));
+    }
+    out.push_str(&format!(
+        "\n\nFiled from a memory proposal by the {}",
+        match p.source {
+            quark_systems::MemorySource::Worker => "worker",
+            quark_systems::MemorySource::Coordinator => "coordinator",
+        }
+    ));
+    if !from.is_empty() {
+        out.push_str(&format!(" ({})", from.join("; ")));
+    }
+    out.push('.');
+    out
+}
+
+/// File a memory proposal as an issue instead.
+///
+/// For a proposal that describes work to do (a bug, a follow-up, a cleanup)
+/// rather than a fact to keep: one issue is created in the Project's Beads
+/// database from its text and evidence, and the proposal closes as `filed`
+/// with the issue's id. The filed proposal is returned and also arrives as a
+/// `memory.filed` event.
+#[utoipa::path(
+    post,
+    path = "/v1/projects/{id}/memory/proposals/{proposal_id}:file",
+    tag = "memory",
+    params(
+        ("id" = String, Path, description = "Project id"),
+        ("proposal_id" = String, Path, description = "Memory proposal id")
+    ),
+    request_body = FileMemoryProposal,
+    responses(
+        (status = 200, body = MemoryProposal, description = "The issue is created"),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "`already_decided`, or `no_beads`"),
+        (status = 502, body = ErrorBody, description = "`beads_failed`: no issue was created")
+    )
+)]
+pub async fn file(
+    State(state): State<AppState>,
+    Path((project_id, id)): Path<(String, String)>,
+    Json(input): Json<FileMemoryProposal>,
+) -> Result<Json<MemoryProposal>, ApiError> {
+    let who = decided_by(input.decided_by.as_deref())?;
+    let _one = COMMITTING.lock().await;
+    let proposal = {
+        let (p, i) = (project_id.clone(), id.clone());
+        db(&state, move |s| s.get_memory_proposal(&p, &i)).await?
+    };
+    if proposal.state != MemoryProposalState::Proposed {
+        return Err(already_decided("the proposal is already decided".into()));
+    }
+    let edited = match input.text.as_deref().map(str::trim) {
+        Some("") => return Err(ApiError::invalid("text must not be empty")),
+        Some(t) if t != proposal.text.trim() => Some(t.to_string()),
+        _ => None,
+    };
+    let text = edited
+        .clone()
+        .unwrap_or_else(|| proposal.text.trim().to_string());
+    let title = match input.title.as_deref().map(str::trim) {
+        Some(t) if !t.is_empty() => t.to_string(),
+        _ => title_of(&text),
+    };
+    let draft = DraftIssue {
+        key: "1".into(),
+        title,
+        issue_type: input.issue_type.unwrap_or_else(|| "task".into()),
+        priority: input.priority.unwrap_or(2),
+        labels: Vec::new(),
+        description: issue_description(&text, &proposal),
+        blocked_by: Vec::new(),
+    };
+    let drafts = [draft];
+    crate::beads::validate_drafts(&drafts).map_err(ApiError::invalid)?;
+    let created = state
+        .beads
+        .create(&state.layout.home, &project_id, &drafts)
+        .await?;
+    let Some(issue) = created.get("1").cloned() else {
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "beads_failed",
+            "bd created no issue",
+        ));
+    };
+    Ok(Json(
+        db(&state, move |s| {
+            s.file_memory_proposal(&project_id, &id, &who, edited, &issue)
+        })
+        .await
+        .map_err(|e| match e.code() {
+            "conflict" => already_decided("the proposal is already decided".into()),
+            _ => e,
+        })?,
+    ))
+}
+
 /// The Project's memory: every entry on the Project repo's `main` under
 /// `memory/`, by path, including files people added by hand. Empty for a
 /// Project without a Project repo.
@@ -559,6 +694,7 @@ pub async fn list_user_entries(
         list_proposals,
         accept,
         reject,
+        file,
         list_entries,
         get_commit,
         promote,
@@ -578,9 +714,29 @@ pub(super) fn router() -> axum::Router<AppState> {
         .route("/v1/projects/{id}/memory/commits/{commit}", get(get_commit))
         .route("/v1/memory", get(list_user_entries))
         .route("/v1/projects/{id}/memory/proposals", get(list_proposals))
-        // POST serves the custom methods `.../{proposal_id}:accept` and `:reject`.
+        // POST serves the custom methods `.../{proposal_id}:accept`, `:reject` and `:file`.
         .route(
             "/v1/projects/{id}/memory/proposals/{proposal_id}",
             post(proposal_action),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_come_from_the_first_sentence() {
+        assert_eq!(
+            title_of(
+                "tempo-gateway --real hard-codes the lake layout. A follow-up needs an override."
+            ),
+            "tempo-gateway --real hard-codes the lake layout"
+        );
+        assert_eq!(title_of("\n  v1.2 is out\nmore"), "v1.2 is out");
+        let long = "x".repeat(300);
+        let t = title_of(&long);
+        assert_eq!(t.chars().count(), MAX_TITLE_CHARS);
+        assert!(t.ends_with('…'));
+    }
 }

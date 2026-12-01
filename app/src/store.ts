@@ -123,6 +123,7 @@ export function applyEvent(s: AppState, e: DaemonEvent): AppState {
     case "memory.proposed":
     case "memory.accepted":
     case "memory.rejected":
+    case "memory.filed":
       if (typeof p?.id !== "string") return s;
       return { ...s, memoryProposals: { ...s.memoryProposals, [p.id]: p as MemoryProposal } };
     case "coordinator.message": {

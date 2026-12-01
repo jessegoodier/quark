@@ -80,7 +80,7 @@ export function Issues({ project: pid, id }: { project: string; id?: string }) {
   }, [pid, selected, ready, settled, reloads]);
 
   const [drawer, setDrawer] = useState(false);
-  // "Turn into an issue" on the Memory screen opens the drawer started with the learning.
+  // A seed from elsewhere (the welcome screen's New issue) opens the drawer started with its text.
   const [drawerSeed, setDrawerSeed] = useState<string | null>(null);
   useEffect(() => {
     if (seed === null || !ready) return;
