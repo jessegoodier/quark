@@ -123,6 +123,7 @@ impl PrCenter {
         self.merged_outside().await;
         self.coordinator_merges().await;
         self.stranded().await;
+        self.abandoned().await;
         self.tell_workers().await;
         self.retargets().await;
         self.standing_approval().await;
@@ -259,6 +260,42 @@ impl PrCenter {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => tracing::warn!(pr = %s.url, error = %e, "stranded merge not marked"),
                 Err(e) => tracing::warn!(pr = %s.url, error = %e, "stranded marking panicked"),
+            }
+        }
+    }
+
+    /// Fails each task in review whose every pull request was closed
+    /// unmerged: nothing is left for it to land, so it would otherwise stay
+    /// in review for good. Failing it wakes the coordinator. A failed call
+    /// is retried next pass; the engine ignores a task already finished.
+    async fn abandoned(&self) {
+        let store = self.store.clone();
+        let tasks = match tokio::task::spawn_blocking(move || store.abandoned_tasks()).await {
+            Ok(Ok(t)) => t,
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, "listing abandoned tasks failed");
+                return;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "abandoned task listing panicked");
+                return;
+            }
+        };
+        for a in tasks {
+            let Some(root) = a.task.workspace_path.as_ref() else {
+                continue;
+            };
+            let ws = WorkspaceRef {
+                project_id: a.task.project_id.clone(),
+                root: root.into(),
+            };
+            tracing::info!(task = %a.task.engine_id, "every pull request closed unmerged; failing the task");
+            if let Err(e) = self
+                .engine
+                .pull_requests_closed(&ws, &a.task.engine_id, &a.urls)
+                .await
+            {
+                tracing::warn!(task = %a.task.engine_id, error = %e, "task not failed for its closed pull requests");
             }
         }
     }
@@ -585,6 +622,26 @@ pub fn owner_target(owner: &PrOwner) -> Result<(WorkspaceRef, String), PrError> 
     ))
 }
 
+/// Closes the pull request on its forge without merging it, then reads it
+/// back. Any pull request can be closed, whatever its task's state, so none
+/// is left with no way out. A task whose pull requests all end closed fails
+/// on the next pass (see [`PrCenter::refresh`]).
+pub async fn close(
+    store: &Arc<Store>,
+    forge: &dyn Forge,
+    pr: &PullRequest,
+) -> Result<PullRequest, PrError> {
+    forge.close(&pr.url).await?;
+    sync(store, forge, &pr.id, &pr.url).await
+}
+
+/// Where a merge goes: the owning task, or the Project's workspace for a
+/// pull request no task owns.
+enum Target {
+    Task(WorkspaceRef, String),
+    Untasked(WorkspaceRef),
+}
+
 /// Merges through the engine, then reads the result back from the forge.
 pub async fn merge(
     store: &Arc<Store>,
@@ -593,8 +650,27 @@ pub async fn merge(
     owner: &PrOwner,
     method: Option<quark_systems::MergeMethod>,
 ) -> Result<PullRequest, PrError> {
-    let (ws, task) = owner_target(owner)?;
     let pr = &owner.pull_request;
+    let target = match owner_target(owner) {
+        Ok((ws, task)) => Target::Task(ws, task),
+        // No task owns it (the coordinator opened it itself): it merges
+        // through the same guarded merge from its Project's workspace.
+        Err(_) if owner.task.is_none() => {
+            let store = store.clone();
+            let project_id = pr.project_id.clone();
+            let project = tokio::task::spawn_blocking(move || store.get_project(&project_id))
+                .await
+                .map_err(|e| PrError::Store(StoreError::Invalid(e.to_string())))??;
+            let root = project.workspace_path.ok_or(PrError::NoOwner(
+                "the pull request's Project has no workspace attached",
+            ))?;
+            Target::Untasked(WorkspaceRef {
+                project_id: pr.project_id.clone(),
+                root: root.into(),
+            })
+        }
+        Err(e) => return Err(e),
+    };
     let below = {
         let store = store.clone();
         let id = pr.id.clone();
@@ -624,9 +700,29 @@ pub async fn merge(
             pr.url
         )));
     }
-    engine
-        .merge_pull_request(&ws, &task, &pr.url, method)
-        .await?;
+    match target {
+        Target::Task(ws, task) => {
+            engine
+                .merge_pull_request(&ws, &task, &pr.url, method)
+                .await?
+        }
+        Target::Untasked(ws) => {
+            engine
+                .merge_untasked_pull_request(&ws, &pr.url, method)
+                .await?;
+            // The merge is recorded with no task, which already wakes the
+            // coordinator: the PR center need not tell it again.
+            let store = store.clone();
+            let id = pr.id.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || store.mark_merge_told(&id))
+                .await
+                .map_err(|e| StoreError::Invalid(e.to_string()))
+                .and_then(|r| r)
+            {
+                tracing::warn!(pr = %pr.url, error = %e, "merge not marked told");
+            }
+        }
+    }
     match sync(store, forge, &pr.id, &pr.url).await {
         Ok(pr) => Ok(pr),
         // Merged, but the read-back failed: report the last known state.

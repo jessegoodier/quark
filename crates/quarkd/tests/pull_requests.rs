@@ -630,14 +630,67 @@ async fn merge_goes_through_the_engine_and_reads_back() {
     assert_eq!(body["error"]["code"], "merge_refused");
     assert_eq!(h.engine.writes().len(), 1);
 
-    let (status, _) = call(
+    // A merged pull request is not closed.
+    let (status, body) = call(
         &h.app,
         "POST",
         &format!("/v1/pull-requests/{id}:close"),
         None,
     )
     .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "close_refused");
+    assert!(h.forge.closed().is_empty());
+
+    let (status, _) = call(
+        &h.app,
+        "POST",
+        &format!("/v1/pull-requests/{id}:rebase"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Any open pull request can be closed from Quark, and a task left with
+/// only closed pull requests fails, which tells its coordinator, instead
+/// of staying in review for good.
+#[tokio::test]
+async fn a_closed_pull_request_fails_a_task_left_with_nothing_to_land() {
+    let h = harness().await;
+    h.forge
+        .set(URL, forge_pr(PullRequestState::Open, CheckStatus::Success));
+    h.center.refresh().await;
+    let (_, list) = call(&h.app, "GET", "/v1/pull-requests", None).await;
+    let id = list[0]["id"].as_str().unwrap().to_string();
+    let closed = |h: &Harness| {
+        h.engine
+            .writes()
+            .into_iter()
+            .filter(|w| matches!(w, StubWrite::PullRequestsClosed { .. }))
+            .collect::<Vec<_>>()
+    };
+    assert!(closed(&h).is_empty());
+
+    let (status, pr) = call(
+        &h.app,
+        "POST",
+        &format!("/v1/pull-requests/{id}:close"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pr}");
+    assert_eq!(pr["state"], "closed");
+    assert_eq!(h.forge.closed(), vec![URL.to_string()]);
+
+    h.center.refresh().await;
+    assert_eq!(
+        closed(&h),
+        vec![StubWrite::PullRequestsClosed {
+            task_id: "ship-pr-center".into(),
+            urls: vec![URL.into()],
+        }]
+    );
 }
 
 #[tokio::test]
@@ -1218,6 +1271,85 @@ async fn a_pull_request_the_coordinator_opens_itself_is_tracked_and_its_merge_to
     );
     h.center.refresh().await;
     assert_eq!(told(&h), 1);
+}
+
+/// A pull request the coordinator opened itself merges from Quark through
+/// the guarded merge too, and its merge is not told a second time.
+#[tokio::test]
+async fn a_pull_request_no_task_owns_merges_through_the_engine() {
+    use quark_systems::TranscriptRole::{ToolCall, ToolResult};
+    use quarkd::store::TranscriptSource;
+    let h = harness().await;
+    let own = "https://github.com/quark-systems/proto/pull/4";
+    let source = TranscriptSource::Coordinator {
+        project_id: h.project_id.clone(),
+    };
+    h.store
+        .apply_transcript(
+            &h.project_id,
+            &source,
+            "/log.jsonl",
+            10,
+            &[coordinator_entry(
+                ToolCall,
+                r#"{"command":"git push -u origin x && gh pr create --base main --title t"}"#,
+                "c1",
+            )],
+        )
+        .unwrap();
+    h.store
+        .apply_transcript(
+            &h.project_id,
+            &source,
+            "/log.jsonl",
+            20,
+            &[coordinator_entry(
+                ToolResult,
+                &format!("remote: \n{own}\n"),
+                "c1",
+            )],
+        )
+        .unwrap();
+    h.forge
+        .set(own, forge_pr(PullRequestState::Open, CheckStatus::Success));
+    h.center.refresh().await;
+    let (_, list) = call(&h.app, "GET", "/v1/pull-requests", None).await;
+    let id = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["url"] == own)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut merged = forge_pr(PullRequestState::Merged, CheckStatus::Success);
+    merged.merged_at = Some("2026-10-02T17:00:00Z".into());
+    h.forge.set(own, merged);
+    let (status, pr) = call(
+        &h.app,
+        "POST",
+        &format!("/v1/pull-requests/{id}:merge"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pr}");
+    assert_eq!(pr["state"], "merged");
+    assert_eq!(
+        h.engine.writes(),
+        vec![StubWrite::MergeUntaskedPullRequest {
+            project_id: h.project_id.clone(),
+            url: own.into(),
+            method: None,
+        }]
+    );
+    h.center.refresh().await;
+    assert!(!h
+        .engine
+        .writes()
+        .iter()
+        .any(|w| matches!(w, StubWrite::CoordinatorPullRequestMerged { .. })));
 }
 
 const PARENT: &str = "https://github.com/quark-systems/quark/pull/15";

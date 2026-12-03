@@ -431,6 +431,20 @@ pub trait EngineAdapter: Send + Sync {
         method: Option<MergeMethod>,
     ) -> Result<(), EngineError>;
 
+    /// Merge the pull request at `url`, one no task owns (the workspace's
+    /// coordinator opened it itself), through the same guarded merge. `Ok`
+    /// and errors as for [`EngineAdapter::merge_pull_request`].
+    async fn merge_untasked_pull_request(
+        &self,
+        _ws: &WorkspaceRef,
+        _url: &str,
+        _method: Option<MergeMethod>,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::Invalid(
+            "this engine merges only pull requests a task opened".into(),
+        ))
+    }
+
     /// The forge reports the pull request at `url`, which `task_id` opened,
     /// merged outside the engine's guarded merge: by a person on the forge,
     /// or by the worker itself. The engine marks the task landed and tells
@@ -468,6 +482,19 @@ pub trait EngineAdapter: Send + Sync {
         _url: &str,
         _base: &str,
         _default_branch: &str,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    /// Every pull request `task_id` opened (`urls`) was closed without
+    /// merging, so nothing is left for it to land. The engine marks the
+    /// task failed, which wakes the coordinator, and stops its worker.
+    /// Repeating it, or a task already finished, is a no-op.
+    async fn pull_requests_closed(
+        &self,
+        _ws: &WorkspaceRef,
+        _task_id: &str,
+        _urls: &[String],
     ) -> Result<(), EngineError> {
         Ok(())
     }
@@ -804,6 +831,11 @@ pub enum StubWrite {
         url: String,
         method: Option<MergeMethod>,
     },
+    MergeUntaskedPullRequest {
+        project_id: String,
+        url: String,
+        method: Option<MergeMethod>,
+    },
     PullRequestMerged {
         task_id: String,
         url: String,
@@ -817,6 +849,10 @@ pub enum StubWrite {
         url: String,
         base: String,
         default_branch: String,
+    },
+    PullRequestsClosed {
+        task_id: String,
+        urls: Vec<String>,
     },
     StandingApproval {
         repos: Vec<String>,
@@ -1228,6 +1264,23 @@ impl EngineAdapter for StubEngine {
         })
     }
 
+    async fn merge_untasked_pull_request(
+        &self,
+        ws: &WorkspaceRef,
+        url: &str,
+        method: Option<MergeMethod>,
+    ) -> Result<(), EngineError> {
+        *self.merge_attempts.lock().unwrap() += 1;
+        if let Some((reason, retry)) = self.merge_refusal.lock().unwrap().clone() {
+            return Err(EngineError::MergeRefused { reason, retry });
+        }
+        self.accept(StubWrite::MergeUntaskedPullRequest {
+            project_id: ws.project_id.clone(),
+            url: url.into(),
+            method,
+        })
+    }
+
     async fn pull_request_merged(
         &self,
         _ws: &WorkspaceRef,
@@ -1264,6 +1317,18 @@ impl EngineAdapter for StubEngine {
             url: url.into(),
             base: base.into(),
             default_branch: default_branch.into(),
+        })
+    }
+
+    async fn pull_requests_closed(
+        &self,
+        _ws: &WorkspaceRef,
+        task_id: &str,
+        urls: &[String],
+    ) -> Result<(), EngineError> {
+        self.accept(StubWrite::PullRequestsClosed {
+            task_id: task_id.into(),
+            urls: urls.to_vec(),
         })
     }
 

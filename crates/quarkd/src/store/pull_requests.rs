@@ -55,6 +55,13 @@ pub struct CoordinatorMerge {
     pub workspace_path: Option<String>,
 }
 
+/// A task in review whose every pull request was closed unmerged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AbandonedTask {
+    pub task: TaskTarget,
+    pub urls: Vec<String>,
+}
+
 /// The SQL of [`LANDED`], as a literal so [`TASK_LANDED`] can reuse it.
 macro_rules! landed_sql {
     () => {
@@ -498,6 +505,47 @@ impl Store {
         ids.iter().map(|id| self.pull_request_owner(id)).collect()
     }
 
+    /// Tasks in review whose every pull request was closed without merging:
+    /// nothing is left to land, so nothing would ever finish them. Each with
+    /// its engine coordinates and the pull requests, in the order reported.
+    pub fn abandoned_tasks(&self) -> Result<Vec<AbandonedTask>> {
+        self.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT t.id, t.project_id, t.engine_id, p.workspace_path
+                 FROM tasks t JOIN projects p ON p.id = t.project_id
+                 WHERE t.state = 'in_review'
+                   AND EXISTS (SELECT 1 FROM task_pull_requests tp WHERE tp.task_id = t.id)
+                   AND NOT EXISTS (SELECT 1 FROM task_pull_requests tp
+                       LEFT JOIN pull_requests pr
+                         ON pr.project_id = t.project_id AND pr.url = tp.url
+                       WHERE tp.task_id = t.id AND (pr.id IS NULL OR pr.state <> 'closed'))
+                 ORDER BY t.created_at, t.id",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    TaskTarget {
+                        project_id: r.get(1)?,
+                        engine_id: r.get(2)?,
+                        workspace_path: r.get(3)?,
+                    },
+                ))
+            })?;
+            let tasks: Vec<(String, TaskTarget)> = rows.collect::<std::result::Result<_, _>>()?;
+            let mut out = Vec::with_capacity(tasks.len());
+            for (id, task) in tasks {
+                let mut stmt = c.prepare(
+                    "SELECT url FROM task_pull_requests WHERE task_id = ?1 ORDER BY rowid",
+                )?;
+                let urls = stmt
+                    .query_map([&id], |r| r.get(0))?
+                    .collect::<std::result::Result<_, _>>()?;
+                out.push(AbandonedTask { task, urls });
+            }
+            Ok(out)
+        })
+    }
+
     /// Open pull requests a task owns that cannot merge until its worker
     /// acts: conflicting with their base, or with a failed check.
     pub fn needing_worker(&self) -> Result<Vec<PrOwner>> {
@@ -516,7 +564,8 @@ impl Store {
 
     /// Open pull requests of Projects with standing approval that are ready
     /// to merge: not a draft, mergeable, every check passed and no review
-    /// holding them.
+    /// holding them. A cancelled task's pull request waits for a person:
+    /// the cancel said stop, so only someone choosing to merge lands it.
     pub fn standing_approval_ready(&self) -> Result<Vec<PrOwner>> {
         let ids: Vec<String> = self.read(|c| {
             let mut stmt = c.prepare(
@@ -526,6 +575,8 @@ impl Store {
                    AND pr.review_decision IN ('approved', 'none')
                    AND pr.task_id IS NOT NULL AND pr.sync_error IS NULL
                    AND (pr.default_branch IS NULL OR pr.base_ref = pr.default_branch)
+                   AND NOT EXISTS (SELECT 1 FROM tasks t
+                       WHERE t.id = pr.task_id AND t.state = 'cancelled')
                  ORDER BY pr.created_at, pr.id",
             )?;
             let rows = stmt.query_map([], |r| r.get(0))?;
@@ -1184,6 +1235,28 @@ mod tests {
 
     const URL: &str = "https://github.com/quark-systems/quark/pull/16";
 
+    fn pr_snapshot(state: TaskState) -> FleetSnapshot {
+        FleetSnapshot {
+            tasks: vec![EngineTask {
+                id: "ship-pr-center".into(),
+                title: "PR center".into(),
+                kind: None,
+                state,
+                state_note: None,
+                state_source: None,
+                harness: None,
+                pull_request_url: Some(URL.into()),
+                pull_request_urls: Vec::new(),
+                terminal: None,
+                worktree: None,
+                worktree_at: None,
+                host: None,
+                unhealthy: None,
+                unanswered_since: None,
+            }],
+        }
+    }
+
     fn store_with_pr() -> (Store, String) {
         let store = Store::open_in_memory().unwrap();
         let p = store
@@ -1193,28 +1266,7 @@ mod tests {
             })
             .unwrap();
         store
-            .apply_snapshot(
-                &p.id,
-                &FleetSnapshot {
-                    tasks: vec![EngineTask {
-                        id: "ship-pr-center".into(),
-                        title: "PR center".into(),
-                        kind: None,
-                        state: TaskState::InReview,
-                        state_note: None,
-                        state_source: None,
-                        harness: None,
-                        pull_request_url: Some(URL.into()),
-                        pull_request_urls: Vec::new(),
-                        terminal: None,
-                        worktree: None,
-                        worktree_at: None,
-                        host: None,
-                        unhealthy: None,
-                        unanswered_since: None,
-                    }],
-                },
-            )
+            .apply_snapshot(&p.id, &pr_snapshot(TaskState::InReview))
             .unwrap();
         (store, p.id)
     }
@@ -1674,6 +1726,54 @@ mod tests {
 
         store
             .apply_forge_pr(&id, &forge_pr(CheckStatus::Failure))
+            .unwrap();
+        assert!(store.standing_approval_ready().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_task_in_review_with_only_closed_pull_requests_is_abandoned() {
+        let (store, project_id) = store_with_pr();
+        let id = store.ensure_pull_requests().unwrap()[0].id.clone();
+        store
+            .apply_forge_pr(&id, &forge_pr(CheckStatus::Success))
+            .unwrap();
+        assert!(store.abandoned_tasks().unwrap().is_empty());
+        let closed = ForgePr {
+            state: PullRequestState::Closed,
+            closed_at: Some("2026-10-03T00:00:00Z".into()),
+            ..forge_pr(CheckStatus::Success)
+        };
+        store.apply_forge_pr(&id, &closed).unwrap();
+        let abandoned = store.abandoned_tasks().unwrap();
+        assert_eq!(abandoned.len(), 1);
+        assert_eq!(abandoned[0].task.engine_id, "ship-pr-center");
+        assert_eq!(abandoned[0].urls, vec![URL.to_string()]);
+        // Once the task failed (or was cancelled), it is left alone.
+        store
+            .apply_snapshot(&project_id, &pr_snapshot(TaskState::Failed))
+            .unwrap();
+        assert!(store.abandoned_tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn standing_approval_leaves_a_cancelled_tasks_pull_request_to_a_person() {
+        let (store, project_id) = store_with_pr();
+        let id = store.ensure_pull_requests().unwrap()[0].id.clone();
+        store
+            .apply_forge_pr(&id, &forge_pr(CheckStatus::Success))
+            .unwrap();
+        store
+            .update_project(
+                &project_id,
+                quark_systems::UpdateProject {
+                    standing_approval: Some(true),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(store.standing_approval_ready().unwrap().len(), 1);
+        store
+            .apply_snapshot(&project_id, &pr_snapshot(TaskState::Cancelled))
             .unwrap();
         assert!(store.standing_approval_ready().unwrap().is_empty());
     }
