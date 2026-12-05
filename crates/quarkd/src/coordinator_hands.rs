@@ -521,6 +521,16 @@ fn not_yet(what: &str, slice: &str) -> CoreError {
     CoreError::Unsupported(format!("{what} needs {slice}, which is not native yet"))
 }
 
+fn artifact_error(e: crate::artifacts::ArtifactError) -> CoreError {
+    use crate::artifacts::ArtifactError as E;
+    match e {
+        E::Invalid(m) => CoreError::Invalid(m),
+        E::NotFound(m) => CoreError::NotFound(format!("no artifact {m}")),
+        E::Conflict(m) => CoreError::Refused(m),
+        E::Repo(e) => CoreError::Backend(e.to_string()),
+    }
+}
+
 #[async_trait]
 impl Hands for EngineHands {
     async fn run(&self, project: &ProjectId, call: &ToolCall) -> Result<String> {
@@ -719,6 +729,126 @@ impl Hands for EngineHands {
             ToolCall::TellUser { .. } => Err(CoreError::Invalid(
                 quark_coordinator::tools::TELL_USER_RETIRED.into(),
             )),
+            ToolCall::PublishArtifact {
+                path,
+                content,
+                title,
+                kind,
+                slug,
+                file_name,
+                summary,
+                note,
+            } => {
+                let kind = match kind.as_deref() {
+                    Some(k) => Some(quark_systems::ArtifactType::parse(k).ok_or_else(|| {
+                        CoreError::Invalid(format!(
+                            "`type` is doc, page, diagram, image, data or file, not {k:?}"
+                        ))
+                    })?),
+                    None => None,
+                };
+                let (name, bytes) = match (path, content) {
+                    (Some(p), _) => {
+                        let (root, p) = (ws.root.clone(), p.clone());
+                        tokio::task::spawn_blocking(move || {
+                            crate::artifacts::read_agent_file(&root, &p)
+                        })
+                        .await
+                        .map_err(|e| CoreError::Backend(e.to_string()))?
+                        .map_err(artifact_error)?
+                    }
+                    (None, Some(c)) => (
+                        file_name.clone().unwrap_or_else(|| "content.md".into()),
+                        c.clone().into_bytes(),
+                    ),
+                    (None, None) => {
+                        return Err(CoreError::Invalid("give `path` or `content`".into()))
+                    }
+                };
+                let a = crate::artifacts::publish_in(
+                    &self.store,
+                    &ws.project_id,
+                    crate::artifacts::Publish {
+                        slug: slug.clone(),
+                        title: title.clone(),
+                        kind,
+                        summary: summary.clone(),
+                        file_name: name,
+                        bytes,
+                        note: note.clone(),
+                        made_by: quark_systems::ArtifactMaker::Coordinator,
+                        task_id: None,
+                    },
+                )
+                .await
+                .map_err(artifact_error)?;
+                Ok(match a.version.number {
+                    1 => format!(
+                        "Added {} to the library as {} ({}). The user can open it beside your conversation; mention it in a line, not its content.",
+                        a.title, a.slug, a.kind.as_str()
+                    ),
+                    n => format!(
+                        "Published {} version {n} ({}).",
+                        a.title, a.slug
+                    ),
+                })
+            }
+            ToolCall::Artifacts { q } => {
+                let (store, pid) = (self.store.clone(), ws.project_id.clone());
+                let project = blocking(move || store.get_project(&pid)).await?;
+                let Some(bare) = project.project_repo_path else {
+                    return Ok("The Project has no library.".into());
+                };
+                let pid = ws.project_id.clone();
+                let all = tokio::task::spawn_blocking(move || {
+                    crate::artifacts::list(std::path::Path::new(&bare), &pid)
+                })
+                .await
+                .map_err(|e| CoreError::Backend(e.to_string()))?
+                .map_err(artifact_error)?;
+                let needle = q
+                    .as_deref()
+                    .map(str::to_lowercase)
+                    .filter(|n| !n.is_empty());
+                let lines: Vec<String> = all
+                    .iter()
+                    .filter(|a| a.archived_at.is_none())
+                    .filter(|a| {
+                        needle.as_deref().is_none_or(|n| {
+                            a.title.to_lowercase().contains(n)
+                                || a.summary
+                                    .as_deref()
+                                    .is_some_and(|s| s.to_lowercase().contains(n))
+                        })
+                    })
+                    .map(|a| {
+                        let by = match &a.made_by {
+                            quark_systems::ArtifactMaker::Coordinator => "you".to_string(),
+                            quark_systems::ArtifactMaker::Worker { task_id, .. } => {
+                                format!("worker {task_id}")
+                            }
+                            quark_systems::ArtifactMaker::User { .. } => "the user".to_string(),
+                        };
+                        format!(
+                            "- {} [{}] {}: v{} by {by}, project/{}{}",
+                            a.slug,
+                            a.kind.as_str(),
+                            a.title,
+                            a.version.number,
+                            a.path,
+                            a.summary
+                                .as_deref()
+                                .map(|s| format!(" — {s}"))
+                                .unwrap_or_default()
+                        )
+                    })
+                    .collect();
+                Ok(if lines.is_empty() {
+                    "The library is empty.".into()
+                } else {
+                    lines.join("\n")
+                })
+            }
             ToolCall::Remember { fact } => {
                 crate::memory::validate_text(fact).map_err(CoreError::Invalid)?;
                 let proposal = NewProposal {

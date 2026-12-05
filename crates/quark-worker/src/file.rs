@@ -37,7 +37,8 @@ use crate::recorder::{Recorder, WorkerIdentity};
 /// stack, in order), `needs-decision` or `ask` to
 /// [`WorkerMessage::Ask`] (key `default` when none is stated, before the
 /// colon or at the head of the note), `learned` to
-/// [`WorkerMessage::Learned`], and any other verb to
+/// [`WorkerMessage::Learned`], `artifact` to [`WorkerMessage::Artifact`]
+/// with the note as the file's path, and any other verb to
 /// [`WorkerMessage::Report`] with the verb as the state; a `blocked` report
 /// keeps its stated key, because firstmate opens a decision for it. The verb
 /// ends at the first space or `[`. A line starting with `{` is a JSON worker
@@ -95,6 +96,14 @@ pub fn parse_status_line(line: &str) -> Result<Option<WorkerMessage>> {
             question: note,
         },
         "learned" => WorkerMessage::Learned { fact: note },
+        "artifact" if !note.is_empty() => WorkerMessage::Artifact {
+            path: note,
+            title: None,
+            kind: None,
+            slug: None,
+            summary: None,
+            note: None,
+        },
         _ => WorkerMessage::Report {
             key: if verb == "blocked" { key } else { None },
             state: verb,
@@ -389,6 +398,17 @@ mod tests {
             ask("api-shape")
         );
         assert_eq!(parse("ask: REST or gRPC?"), ask("default"));
+        assert_eq!(
+            parse("artifact: docs/plan.md"),
+            WorkerMessage::Artifact {
+                path: "docs/plan.md".into(),
+                title: None,
+                kind: None,
+                slug: None,
+                summary: None,
+                note: None,
+            }
+        );
         assert_eq!(
             parse("learned: tests need tmux"),
             WorkerMessage::Learned {

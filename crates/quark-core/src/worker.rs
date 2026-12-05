@@ -1,7 +1,7 @@
 //! The worker protocol: how a worker talks to the engine.
 //!
-//! Three transports carry the same four messages: quarkd's MCP tools
-//! (`report`, `ask`, `learned`, `done`), harness hooks POSTing to quarkd,
+//! Three transports carry the same messages: quarkd's MCP tools
+//! (`report`, `ask`, `learned`, `artifact`, `done`), harness hooks POSTing to quarkd,
 //! and a file fallback for harnesses with neither. Every message lands in
 //! the event log as a [`crate::event::kinds::WORKER`] event whose payload is
 //! a [`WorkerEnvelope`].
@@ -42,6 +42,22 @@ pub enum WorkerMessage {
     },
     /// A harness signal from hooks (`busy`, `turn_end`).
     Signal { signal: String },
+    /// A file in the worker's worktree to add to the Project's library, or
+    /// to publish as a new version of the artifact `slug`.
+    Artifact {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// doc, page, diagram, image, data or file.
+        #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slug: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
 }
 
 impl WorkerMessage {

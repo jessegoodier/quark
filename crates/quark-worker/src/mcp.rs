@@ -1,4 +1,5 @@
-//! The MCP tool set a worker calls: `report`, `ask`, `learned`, `done`.
+//! The MCP tool set a worker calls: `report`, `ask`, `learned`, `recall`,
+//! `artifact`, `done`.
 //!
 //! [`McpServer::handle`] answers one JSON-RPC message for one worker and is
 //! transport-free; [`crate::http`] serves it as MCP streamable HTTP (JSON
@@ -27,8 +28,9 @@ pub mod codes {
 const INSTRUCTIONS: &str = "Tell the coordinator about your work with these tools \
 instead of writing status into chat. Use `report` when your state changes \
 (working, blocked, paused), `ask` for a question only a person can answer, \
-`learned` for a durable fact worth keeping in Project memory, and `done` once the \
-deliverable is ready. If you opened more than one pull request, such as a stack, list \
+`learned` for a durable fact worth keeping in Project memory, `artifact` to publish \
+a document, page, diagram or data file a person should read to the Project's library, \
+and `done` once the deliverable is ready. If you opened more than one pull request, such as a stack, list \
 every one in `done`'s `pull_requests`, the bottom one first. Work you leave undone (a bug you found, a follow-up, a \
 cleanup) is not a `learned` fact: list it under `Follow-ups:` in your `done` \
 summary and the coordinator files it as an issue. `recall` reads what the Project has learned (its memory); \
@@ -167,6 +169,14 @@ fn tool_message(name: &str, args: &Value) -> Result<WorkerMessage, ToolError> {
         "learned" => WorkerMessage::Learned {
             fact: text("fact")?,
         },
+        "artifact" => WorkerMessage::Artifact {
+            path: text("path")?,
+            title: optional("title"),
+            kind: optional("type"),
+            slug: optional("slug"),
+            summary: optional("summary"),
+            note: optional("note"),
+        },
         "done" => {
             let mut prs: Vec<String> = Vec::new();
             let listed = args
@@ -254,6 +264,22 @@ pub fn tools() -> Value {
                     "key": { "type": "string", "description": "A memory's key, as the list or the brief shows it" },
                     "query": { "type": "string", "description": "Words to look for in keys and texts" }
                 }
+            }
+        },
+        {
+            "name": "artifact",
+            "description": "Publish a file from your working tree to the Project's library, where people read it: a report, plan, design page, diagram, chart or data file. Write the file first, then call this. Publishing the same slug again adds a new version. Not for code changes, which go in a pull request.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "The file, relative to your working tree" },
+                    "title": { "type": "string", "description": "A short title; required the first time" },
+                    "type": { "type": "string", "enum": ["doc", "page", "diagram", "image", "data", "file"], "description": "What it is; guessed from the file name when left out. `page` is a self-contained HTML page" },
+                    "slug": { "type": "string", "description": "An existing artifact's slug, to publish a new version of it" },
+                    "summary": { "type": "string", "description": "One line on what it is, shown in the library" },
+                    "note": { "type": "string", "description": "What changed in this version" }
+                },
+                "required": ["path"]
             }
         },
         {
@@ -348,7 +374,10 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["report", "ask", "learned", "recall", "done"]);
+        assert_eq!(
+            names,
+            ["report", "ask", "learned", "recall", "artifact", "done"]
+        );
     }
 
     #[tokio::test]
@@ -360,6 +389,7 @@ mod tests {
             json!({ "name": "report", "arguments": { "state": "blocked", "note": "need a token" } }),
             json!({ "name": "ask", "arguments": { "question": "REST or gRPC?" } }),
             json!({ "name": "learned", "arguments": { "fact": "run tests with --test-threads=1" } }),
+            json!({ "name": "artifact", "arguments": { "path": "docs/plan.md", "title": "Plan", "type": "doc" } }),
             json!({ "name": "done", "arguments": { "summary": "added X", "pull_request": "https://github.com/o/r/pull/1" } }),
         ];
         for call in calls {
@@ -387,6 +417,14 @@ mod tests {
                 },
                 WorkerMessage::Learned {
                     fact: "run tests with --test-threads=1".into()
+                },
+                WorkerMessage::Artifact {
+                    path: "docs/plan.md".into(),
+                    title: Some("Plan".into()),
+                    kind: Some("doc".into()),
+                    slug: None,
+                    summary: None,
+                    note: None,
                 },
                 WorkerMessage::Done {
                     summary: "added X".into(),

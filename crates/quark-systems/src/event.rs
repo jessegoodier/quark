@@ -78,6 +78,14 @@ pub enum EventType {
     /// [`MemoryProposal`](crate::MemoryProposal).
     #[serde(rename = "memory.withdrawn")]
     MemoryWithdrawn,
+    /// An artifact was added to a Project's library or got a new version;
+    /// payload is the [`Artifact`](crate::Artifact).
+    #[serde(rename = "artifact.published")]
+    ArtifactPublished,
+    /// An artifact was renamed, pinned, unpinned, archived or brought back;
+    /// payload is the [`Artifact`](crate::Artifact).
+    #[serde(rename = "artifact.updated")]
+    ArtifactUpdated,
     /// A Project's Beads database changed state; payload is a [`BeadsStatus`](crate::BeadsStatus).
     #[serde(rename = "beads.status")]
     BeadsStatus,
@@ -98,7 +106,7 @@ pub enum EventType {
 }
 
 impl EventType {
-    pub const ALL: [EventType; 29] = [
+    pub const ALL: [EventType; 31] = [
         EventType::ProjectUpdated,
         EventType::ProjectDeleted,
         EventType::TaskCreated,
@@ -123,6 +131,8 @@ impl EventType {
         EventType::MemoryRejected,
         EventType::MemoryFiled,
         EventType::MemoryWithdrawn,
+        EventType::ArtifactPublished,
+        EventType::ArtifactUpdated,
         EventType::BeadsStatus,
         EventType::BeadsChanged,
         EventType::IssueDraftUpdated,
@@ -156,6 +166,8 @@ impl EventType {
             EventType::MemoryRejected => "memory.rejected",
             EventType::MemoryFiled => "memory.filed",
             EventType::MemoryWithdrawn => "memory.withdrawn",
+            EventType::ArtifactPublished => "artifact.published",
+            EventType::ArtifactUpdated => "artifact.updated",
             EventType::BeadsStatus => "beads.status",
             EventType::BeadsChanged => "beads.changed",
             EventType::IssueDraftUpdated => "issue_draft.updated",

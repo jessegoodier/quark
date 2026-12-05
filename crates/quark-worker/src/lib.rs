@@ -1,7 +1,7 @@
 //! The worker protocol: how a worker talks to the engine.
 //!
-//! A worker says one of four things (`report`, `ask`, `learned`, `done`),
-//! plus harness signals (`busy`, `turn_end`). Three transports carry them,
+//! A worker says one of five things (`report`, `ask`, `learned`, `artifact`,
+//! `done`), plus harness signals (`busy`, `turn_end`). Three transports carry them,
 //! and every one ends in [`Recorder::receive`], which appends a
 //! `worker.message` event to the [`quark_core::EventLog`] before answering:
 //!

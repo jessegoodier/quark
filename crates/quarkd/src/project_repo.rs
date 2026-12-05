@@ -23,6 +23,10 @@ use quark_systems::{AgentConfig, DeliveryPolicy, DispatchPreset, Project};
 
 pub const SCHEMA: &str = "quark.project.v1";
 
+/// One commit to a Project repo at a time, so two writers never race for a
+/// file name or for the Project repo's `main`.
+pub static COMMITTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
     #[error("git {args}: {stderr}")]
@@ -167,9 +171,72 @@ pub fn commit_file<E: From<RepoError>>(
     Ok(Some(commit_path(checkout, rel, &body, message)?))
 }
 
+/// Write, replace or delete several paths (relative to the repo) in one
+/// commit on `main`, through the checkout as [`commit_new_file`] does. A
+/// `None` body deletes the path; a path that does not exist is skipped.
+/// Returns the commit id, or `None` when nothing changed. Paths the
+/// checkout has uncommitted edits to are refused, not overwritten.
+pub fn commit_changes(
+    bare: &Path,
+    checkout: &Path,
+    changes: &[(String, Option<Vec<u8>>)],
+    message: &str,
+) -> Result<Option<String>, RepoError> {
+    update_checkout(bare, checkout)?;
+    let rels: Vec<&str> = changes.iter().map(|(r, _)| r.as_str()).collect();
+    let mut status = vec!["status", "--porcelain", "--"];
+    status.extend(&rels);
+    if let Some(line) = git(Some(checkout), &status)?.lines().next() {
+        return Err(RepoError::Uncommitted(
+            line.get(3..).unwrap_or(line).to_string(),
+        ));
+    }
+    let mut touched = Vec::new();
+    for (rel, body) in changes {
+        let path = checkout.join(rel);
+        match body {
+            Some(bytes) => {
+                if let Some(dir) = path.parent() {
+                    mkdir(dir)?;
+                }
+                std::fs::write(&path, bytes).map_err(|source| RepoError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+                touched.push(rel.as_str());
+            }
+            None if path.exists() => {
+                std::fs::remove_file(&path).map_err(|source| RepoError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+                touched.push(rel.as_str());
+            }
+            None => {}
+        }
+    }
+    if touched.is_empty() {
+        return Ok(None);
+    }
+    let mut add = vec!["add", "--all", "--"];
+    add.extend(&touched);
+    git(Some(checkout), &add)?;
+    let mut diff = vec!["diff", "--cached", "--name-only", "--"];
+    diff.extend(&touched);
+    if git(Some(checkout), &diff)?.is_empty() {
+        return Ok(None);
+    }
+    let mut rest = vec!["--"];
+    rest.extend(&touched);
+    commit(checkout, message, &rest)?;
+    let sha = git(Some(checkout), &["rev-parse", "HEAD"])?;
+    git(Some(checkout), &["push", "--quiet", "origin", "HEAD:main"])?;
+    Ok(Some(sha))
+}
+
 /// Clone the checkout when it is missing, and fast-forward it to the bare
 /// repo's `main`.
-fn update_checkout(bare: &Path, checkout: &Path) -> Result<(), RepoError> {
+pub(crate) fn update_checkout(bare: &Path, checkout: &Path) -> Result<(), RepoError> {
     if !checkout.join(".git").exists() {
         if checkout.exists() {
             return Err(RepoError::Unexpected(checkout.to_path_buf()));
@@ -227,7 +294,50 @@ fn commit(dir: &Path, message: &str, rest: &[&str]) -> Result<(), RepoError> {
     git(Some(dir), &args).map(drop)
 }
 
-fn git(dir: Option<&Path>, args: &[&str]) -> Result<String, RepoError> {
+/// Runs git and returns its raw standard output, for file contents.
+pub(crate) fn git_bytes(
+    dir: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+) -> Result<Vec<u8>, RepoError> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|source| RepoError::Io {
+            path: PathBuf::from("git"),
+            source,
+        })?;
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        // A filter that exits early closes its end; its exit status says why.
+        let _ = pipe.write_all(input);
+    }
+    let out = child.wait_with_output().map_err(|source| RepoError::Io {
+        path: PathBuf::from("git"),
+        source,
+    })?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(RepoError::Git {
+            args: args.join(" "),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        })
+    }
+}
+
+pub(crate) fn git(dir: Option<&Path>, args: &[&str]) -> Result<String, RepoError> {
     let mut cmd = Command::new("git");
     if let Some(d) = dir {
         cmd.arg("-C").arg(d);

@@ -250,6 +250,7 @@ fn validate(message: &WorkerMessage) -> Result<()> {
         WorkerMessage::Learned { fact } => empty("fact", fact),
         WorkerMessage::Done { summary, .. } => empty("summary", summary),
         WorkerMessage::Signal { signal } => empty("signal", signal),
+        WorkerMessage::Artifact { path, .. } => empty("path", path),
     }
 }
 

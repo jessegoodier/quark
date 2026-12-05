@@ -219,6 +219,7 @@ impl Projector {
 
         self.tail_statuses(ws).await;
         self.propose_learnings(ws).await;
+        self.publish_artifacts(ws).await;
 
         let started = Instant::now();
         // Taken before the read, so the store can tell this read from one
@@ -822,6 +823,44 @@ impl Projector {
             })
             .await;
             log_apply(ws, "memory", res);
+        }
+    }
+
+    /// Publishes workers' `artifact` lines to the Project's library, each
+    /// once; a line that cannot be published is recorded with its reason.
+    async fn publish_artifacts(&self, ws: &WorkspaceRef) {
+        let store = self.store.clone();
+        let project_id = ws.project_id.clone();
+        let pending =
+            match tokio::task::spawn_blocking(move || store.pending_artifacts(&project_id)).await {
+                Ok(Ok(p)) => p,
+                res => {
+                    log_apply(ws, "artifacts", res.map(|r| r.map(|_| ())));
+                    return;
+                }
+            };
+        for line in pending {
+            let done =
+                crate::artifacts::publish_from_worker(&self.store, &ws.project_id, &line).await;
+            let (slug, error) = match done {
+                Ok(a) => (Some(a.slug), None),
+                Err(e) => {
+                    tracing::warn!(project = %ws.project_id, task = %line.task_id, error = %e, "publishing a worker's artifact failed");
+                    (None, Some(e.to_string()))
+                }
+            };
+            let store = self.store.clone();
+            let project_id = ws.project_id.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                store.record_artifact_publication(
+                    line.task_event_id,
+                    &project_id,
+                    slug.as_deref(),
+                    error.as_deref(),
+                )
+            })
+            .await;
+            log_apply(ws, "artifacts", res);
         }
     }
 

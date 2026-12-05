@@ -181,6 +181,36 @@ pub enum ToolCall {
     },
     /// Mark an inbound message handled.
     AckMessage { channel: String, id: String },
+    /// Add a file to the Project's library, or a new version of an artifact.
+    PublishArtifact {
+        /// A file in the coordinator's workspace.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        /// The content itself, for text written in the call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<String>,
+        /// Needed for a new artifact.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// doc, page, diagram, image, data or file.
+        #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        /// The artifact to add a version to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slug: Option<String>,
+        /// The content's file name when given as `content`, e.g. plan.md.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// The Project's library.
+    Artifacts {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        q: Option<String>,
+    },
 }
 
 impl ToolCall {
@@ -207,6 +237,8 @@ impl ToolCall {
             ToolCall::WithdrawMemory { .. } => "withdraw_memory",
             ToolCall::VetMemory { .. } => "vet_memory",
             ToolCall::AckMessage { .. } => "ack_message",
+            ToolCall::PublishArtifact { .. } => "publish_artifact",
+            ToolCall::Artifacts { .. } => "artifacts",
         }
     }
 
@@ -220,6 +252,7 @@ impl ToolCall {
                 | ToolCall::Screen { .. }
                 | ToolCall::LoadSkill { .. }
                 | ToolCall::MemoryProposals { .. }
+                | ToolCall::Artifacts { .. }
         )
     }
 
@@ -416,6 +449,37 @@ impl ToolCall {
                 blank("channel", channel)?;
                 blank("id", id)
             }
+            ToolCall::PublishArtifact {
+                path,
+                content,
+                title,
+                slug,
+                file_name,
+                ..
+            } => {
+                match (path.as_deref(), content.as_deref()) {
+                    (Some(p), None) => blank("path", p)?,
+                    (None, Some(c)) => {
+                        blank("content", c)?;
+                        if file_name.as_deref().is_none_or(|f| f.trim().is_empty()) {
+                            return Err(
+                                "`content` needs `file_name`, such as plan.md or report.html"
+                                    .into(),
+                            );
+                        }
+                    }
+                    _ => return Err("give `path` or `content`, not both".into()),
+                }
+                if slug.as_deref().is_none_or(|s| s.trim().is_empty())
+                    && title.as_deref().is_none_or(|t| t.trim().is_empty())
+                {
+                    return Err(
+                        "a new artifact needs `title`; give `slug` to add a version to one".into(),
+                    );
+                }
+                Ok(())
+            }
+            ToolCall::Artifacts { .. } => Ok(()),
         }
     }
 }
@@ -680,6 +744,31 @@ pub fn catalog() -> Vec<ToolSpec> {
             ),
         },
         ToolSpec {
+            name: "publish_artifact",
+            description: "Put something in the Project's library, where the user finds it and it opens beside your conversation: a plan, a review of a change, a comparison of options, a report, a dashboard page, a diagram, a screenshot or a recording. Make one when the result is easier to look at than to read in a reply, and point to it in one line. Publishing again with the same `slug` adds a version, so update an artifact rather than making a new one. Never put secrets in one. Give `path` for a file in your workspace, or `content` with `file_name` for text you write now (Markdown for a doc, one self-contained HTML file for a page: inline its CSS and script; it gets no network).",
+            input_schema: object(
+                json!({
+                    "title": text("A few words naming it; needed for a new artifact."),
+                    "path": text("A file in your workspace."),
+                    "content": text("The content, as text."),
+                    "file_name": text("With `content`: its file name, such as plan.md, report.html or flow.mmd."),
+                    "type": {"type": "string", "enum": ["doc", "page", "diagram", "image", "data", "file"], "description": "Inferred from the file name when absent."},
+                    "slug": text("The artifact to add a version to, from `artifacts`."),
+                    "summary": text("One line on what it is."),
+                    "note": text("For a new version: what changed.")
+                }),
+                &[],
+            ),
+        },
+        ToolSpec {
+            name: "artifacts",
+            description: "The Project's library: each artifact's slug, type, title, maker, current version and file path in your workspace's `project/` checkout, where you can read it.",
+            input_schema: object(
+                json!({"q": text("Only artifacts whose title or summary contains this.")}),
+                &[],
+            ),
+        },
+        ToolSpec {
             name: "ack_message",
             description: "Mark an inbound message handled.",
             input_schema: object(
@@ -752,6 +841,8 @@ mod tests {
             }),
             "withdraw_decision" => json!({"number": 3, "reason": "covered by D-4"}),
             "remember" => json!({"fact": "f"}),
+            "publish_artifact" => json!({"title": "t", "content": "c", "file_name": "a.md"}),
+            "artifacts" => json!({}),
             "revise_memory" => json!({"key": "k", "text": "t", "why": "w"}),
             "forget_memory" => json!({"key": "k", "why": "w"}),
             "memory_proposals" => json!({"state": "all"}),

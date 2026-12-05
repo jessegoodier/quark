@@ -24,7 +24,7 @@ use crate::project_repo;
 
 /// One commit to a Project repo at a time, so two entries never race for a
 /// file name or for the Project repo's `main`.
-pub(super) static COMMITTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) use crate::project_repo::COMMITTING;
 
 /// One promotion at a time, so an entry is copied to user-level memory once.
 static PROMOTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

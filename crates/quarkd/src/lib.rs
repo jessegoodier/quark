@@ -7,6 +7,7 @@
 pub mod account_change;
 pub mod accounts;
 pub mod api;
+pub mod artifacts;
 pub mod backup;
 pub mod beads;
 pub mod chat;

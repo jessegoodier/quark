@@ -848,6 +848,21 @@ pub fn status_entry(message: &WorkerMessage) -> Option<StatusEntry> {
             },
         ),
         WorkerMessage::Signal { .. } => return None,
+        // The whole message rides in the line as JSON: the projector
+        // publishes it from the task's worktree.
+        m @ WorkerMessage::Artifact { path, title, .. } => {
+            let mut fields = serde_json::to_value(m).unwrap_or_default();
+            if let Some(o) = fields.as_object_mut() {
+                o.remove("tool");
+            }
+            let note = title.clone().unwrap_or_else(|| path.clone());
+            return Some(StatusEntry {
+                kind: crate::store::ARTIFACT_VERB.into(),
+                decision_key: None,
+                raw: format!("{}: {fields}", crate::store::ARTIFACT_VERB),
+                note,
+            });
+        }
     };
     let raw = match &key {
         Some(k) => format!("{kind}: [{k}] {note}"),
