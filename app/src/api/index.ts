@@ -27,6 +27,7 @@ export * from "./preferences";
 export * from "./imports";
 export * from "./setup";
 export * from "./update";
+export * from "./artifacts";
 
 import { projectsApi } from "./projects";
 import { tasksApi } from "./tasks";
@@ -50,6 +51,7 @@ import { preferencesApi } from "./preferences";
 import { importsApi } from "./imports";
 import { setupApi } from "./setup";
 import { updateApi } from "./update";
+import { artifactsApi } from "./artifacts";
 
 export const api = {
   ...projectsApi,
@@ -74,4 +76,5 @@ export const api = {
   ...importsApi,
   ...setupApi,
   ...updateApi,
+  ...artifactsApi,
 };

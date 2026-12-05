@@ -784,13 +784,10 @@ impl Hands for EngineHands {
                 .map_err(artifact_error)?;
                 Ok(match a.version.number {
                     1 => format!(
-                        "Added {} to the library as {} ({}). The user can open it beside your conversation; mention it in a line, not its content.",
+                        "Added {} to the library (artifact {}, {}). The user can open it beside your conversation; mention it in a line, not its content.",
                         a.title, a.slug, a.kind.as_str()
                     ),
-                    n => format!(
-                        "Published {} version {n} ({}).",
-                        a.title, a.slug
-                    ),
+                    n => format!("Published {} version {n} (artifact {}).", a.title, a.slug),
                 })
             }
             ToolCall::Artifacts { q } => {

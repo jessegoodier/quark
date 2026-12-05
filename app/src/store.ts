@@ -2,7 +2,7 @@
 // `applyEvent`, a pure function, so replays after a reconnect are idempotent.
 import { useSyncExternalStore } from "react";
 import {
-  Account, AccountQuotaChanged, api, apiMismatch, BeadsStatus, CheckUpdated, Collection, DaemonEvent, Decision, DispatchRecord, Health, IssueDraft, MemoryProposal, NotAvailable, Notice, Preferences, Project, PullRequest,
+  Account, AccountQuotaChanged, api, Artifact, apiMismatch, BeadsStatus, CheckUpdated, Collection, DaemonEvent, Decision, DispatchRecord, Health, IssueDraft, MemoryProposal, NotAvailable, Notice, Preferences, Project, PullRequest,
   OutboxMessage, ReviewUpdated, StandingRule, Task, TerminalOutput, TranscriptEntry, TranscriptItem, TRANSCRIPT_PAGE, wsUrl,
 } from "./api";
 
@@ -56,6 +56,8 @@ export interface AppState {
   issueDrafts: Record<string, IssueDraft>;
   /** Text to start a New issue side chat with when the Issues tab opens ("Turn into an issue" on Memory). */
   issueSeed: { project_id: string; text: string } | null;
+  /** Each Project's library by slug, archived artifacts included. Absent until loaded. */
+  artifacts: Record<string, Record<string, Artifact>>;
   /** What the automation engine told you since the app connected, oldest first, the last `NOTICES_KEPT`. */
   notices: (Notice & { seq: number; ts: string })[];
 }
@@ -68,7 +70,7 @@ export const initialState: AppState = {
   pullRequests: {}, prsAvailable: null, prActivity: {}, merges: {},
   accounts: {}, accountOrder: [], accountsAvailable: null,
   collections: [], collectionsAvailable: null, preferences: { group_by_collection: true },
-  beads: {}, beadsActivity: {}, issueDrafts: {}, issueSeed: null, notices: [],
+  beads: {}, beadsActivity: {}, issueDrafts: {}, issueSeed: null, artifacts: {}, notices: [],
 };
 
 /** The state without a deleted project and its workers, decisions and pull requests. */
@@ -127,6 +129,12 @@ export function applyEvent(s: AppState, e: DaemonEvent): AppState {
     case "memory.withdrawn":
       if (typeof p?.id !== "string") return s;
       return { ...s, memoryProposals: { ...s.memoryProposals, [p.id]: p as MemoryProposal } };
+    case "artifact.published":
+    case "artifact.updated": {
+      const pid = p?.project_id as string | undefined;
+      if (!pid || !(pid in s.artifacts) || typeof p.slug !== "string") return s; // loaded on demand; the fetch includes it
+      return { ...s, artifacts: { ...s.artifacts, [pid]: { ...s.artifacts[pid], [p.slug]: p as Artifact } } };
+    }
     case "coordinator.message": {
       // Transcript entries are identified by the seq of the event that carried them.
       const cid = p.coordinator_id ?? e.project_id;
@@ -321,6 +329,24 @@ export async function clearWorkers(pid: string, state: "done" | "failed" | "canc
   const unlanded = r.kept.filter((k) => k.code === "unlanded_work").length;
   if (!r.kept.length) return { note: cleared, unlanded };
   return { note: `${cleared} Kept ${r.kept.map((k) => `${k.title}: ${k.reason}`).join("; ")}.`, unlanded };
+}
+
+/** Loads a Project's library, archived artifacts included; later `artifact.*` events keep it current. */
+export async function loadArtifacts(pid: string): Promise<"ok" | "unavailable"> {
+  try {
+    const list = await api.artifacts(pid, true);
+    set({ artifacts: { ...state.artifacts, [pid]: Object.fromEntries(list.map((a) => [a.slug, a])) } });
+    return "ok";
+  } catch (e) {
+    if (e instanceof NotAvailable) return "unavailable";
+    throw e;
+  }
+}
+
+/** Puts one artifact the daemon returned into the store, as its event would. */
+export function putArtifact(a: Artifact) {
+  if (!(a.project_id in state.artifacts)) return;
+  set({ artifacts: { ...state.artifacts, [a.project_id]: { ...state.artifacts[a.project_id], [a.slug]: a } } });
 }
 
 /** Loads a coordinator's chat; later `coordinator.message` events append to it. */

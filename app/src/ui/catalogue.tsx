@@ -2,7 +2,7 @@
 // contract and a live example. The same entries render the catalogue page (`#/catalogue`).
 import React, { useState } from "react";
 import type { Decision } from "../api";
-import { AttachButton, AttachmentList, AttachmentChip, Button, ButtonLink, ControlRow, CoordinatorMark, Disclosure, Field, FieldError, FieldHint, FolderPicker, Form, ImagePreview, FormActions, FormError, OptionCards, Select, TextArea, TextInput, Toggle, UsageMeter, Menu, CountBadge, BeadMarkdown, BeadText, ObjectRef, DecisionCard, DecisionEvidence, Kbd, Row, SectionLabel, StatusDot, Tone } from ".";
+import { AttachButton, AttachmentList, AttachmentChip, Button, ButtonLink, ControlRow, CoordinatorMark, Disclosure, Field, FieldError, FieldHint, FolderPicker, Form, ImagePreview, FormActions, FormError, OptionCards, Select, TextArea, TextInput, Toggle, UsageMeter, Menu, CountBadge, BeadMarkdown, BeadText, ObjectRef, ArtifactCard, ArtifactMark, DecisionCard, DecisionEvidence, Kbd, Row, SectionLabel, StatusDot, Tone } from ".";
 
 export interface CatalogueEntry {
   /** The export's name in `src/ui`. */
@@ -111,6 +111,21 @@ export const CATALOGUE: CatalogueEntry[] = [
       <ObjectRef kind="worker" title="Fix the Safari export button" status={{ label: "Busy", tone: "busy" }} href="#/catalogue" />
       <ObjectRef kind="pull-request" tag="#95" title="Switch dispatch to the native engine" status={{ label: "Merged", tone: "idle" }} href="#/catalogue" />
     </div>,
+  },
+  {
+    name: "ArtifactCard",
+    when: "Show one artifact in a Project's library grid, or anywhere a list of artifacts needs more than a row. In a message, use ObjectRef with kind artifact instead.",
+    contract: "type (doc | page | diagram | image | data | file), title, summary, maker in words, version number, updated in words; pinned and archived mark it; href opens it and onOpen replaces a plain click (opening it beside the coordinator).",
+    example: () => <div className="artifact-grid" style={{ maxWidth: 640 }}>
+      <ArtifactCard type="doc" title="Migration plan" summary="How we move the event log to the new store, in three steps." maker="Worker · Write the migration plan" version={3} updated="4m ago" pinned href="#/catalogue" />
+      <ArtifactCard type="page" title="Release board" summary="Interactive status of the 0.4 release." maker="Coordinator" version={1} updated="2h ago" href="#/catalogue" />
+    </div>,
+  },
+  {
+    name: "ArtifactMark",
+    when: "Mark an artifact's type next to its title: in a tab, a version list or a header.",
+    contract: "type: doc | page | diagram | image | data | file; size in px (default 28). Decorative: always pair it with the type or title in words.",
+    example: () => <div className="cat-inline">{(["doc", "page", "diagram", "image", "data", "file"] as const).map((t) => <ArtifactMark key={t} type={t} />)}</div>,
   },
   {
     name: "StatusDot",

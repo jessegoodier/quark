@@ -1,8 +1,8 @@
-// References to Quark's own objects (a decision, a worker, a pull request) in text a person sent.
+// References to Quark's own objects (a decision, a worker, a pull request, an artifact) in text a person sent.
 // The dock sends `About "<title>" (#/<route>):` on a message's first line so the coordinator can
 // follow it; the transcript reads that line back and shows the object as a card, never the raw
 // link. Kept pure so it is easy to test; `ui/ObjectRef.tsx` draws the card.
-import type { Decision, PullRequest, Task } from "./api";
+import type { Artifact, Decision, PullRequest, Task } from "./api";
 import { decisionLabel } from "./decisions";
 import { href, parseRoute, type Route } from "./nav";
 import { prStateMeta } from "./prs";
@@ -26,10 +26,10 @@ export function aboutLine(about: AboutLine): string {
   return `About "${about.title}" (${about.link}):`;
 }
 
-export type RefKind = "decision" | "worker" | "pull-request" | "page";
+export type RefKind = "decision" | "worker" | "pull-request" | "artifact" | "page";
 
 export const REF_KIND_LABEL: Record<RefKind, string> = {
-  decision: "Decision", worker: "Worker", "pull-request": "Pull request", page: "Page",
+  decision: "Decision", worker: "Worker", "pull-request": "Pull request", artifact: "Artifact", page: "Page",
 };
 
 /** An object as its card shows it. */
@@ -50,7 +50,20 @@ type Lookup = {
   tasks: Record<string, Pick<Task, "project_id" | "title" | "state">>;
   pullRequests: Record<string, Pick<PullRequest, "project_id" | "title" | "repo" | "number" | "state">>;
   decisions: Record<string, Pick<Decision, "id" | "number" | "project_id" | "question" | "state">>;
+  /** Each Project's library by slug, when loaded. */
+  artifacts?: Record<string, Record<string, Pick<Artifact, "title" | "type" | "versions" | "archived_at">>>;
 };
+
+/** An artifact's card: its type and version as the handle, archived as its state. */
+export function artifactRef(project: string, slug: string, a: Pick<Artifact, "title" | "type" | "versions" | "archived_at"> | undefined, title?: string): ResolvedRef {
+  return {
+    kind: "artifact", project,
+    tag: a ? `${a.type} · v${a.versions}` : undefined,
+    title: a?.title ?? title ?? slug,
+    status: a?.archived_at ? { label: "Archived", tone: "idle" } : undefined,
+    href: href({ name: "artifact", project, slug }),
+  };
+}
 
 const DECISION_STATUS: Record<Decision["state"], { label: string; tone: Tone }> = {
   open: { label: "Needs you", tone: "needs-you" },
@@ -90,6 +103,9 @@ export function resolveRef(about: AboutLine, s: Lookup): ResolvedRef {
       status: { label: prStateMeta[p.state].label, tone: PR_TONE[p.state] },
       href: href({ name: "pulls", project: p.project_id, id: route.id! }), project: p.project_id,
     };
+  }
+  if (route.name === "artifact" || (route.name === "library" && route.slug)) {
+    return artifactRef(route.project, route.slug!, s.artifacts?.[route.project]?.[route.slug!], about.title);
   }
   return { kind: "page", ...given };
 }
