@@ -1,0 +1,19 @@
+crates/quark-supervisor/tests/lifecycle.rs
+  s_4138f06d33070f::t_81896f6ffbdb8f 1597-1599
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "948d0c0e65c3e5ada9a415a48a51692198e81954",
+  "prompts": {},
+  "sessions": {
+    "s_4138f06d33070f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f595c9e3-b5cf-48e2-8bc2-4462fb403114",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
