@@ -2,10 +2,19 @@
 // Memory, Library, Metrics) and Settings. Every project screen sits under it.
 import React, { useMemo } from "react";
 import { href, Route } from "../nav";
-import { useStore } from "../store";
+import { useCapabilities, useStore } from "../store";
 import { useLabels } from "../persona";
 import { CountBadge, ProjectLabel } from "../ui";
 import { UnarchiveButton } from "../components/ProjectLifecycle";
+
+export function buildEditorUrl(template: string, workspacePath: string): string {
+  if (template.includes("://file/")) {
+    const encodedPath = workspacePath.split("/").map(encodeURIComponent).join("/");
+    return template.replace("://file/{path}", `://file/${encodedPath.replace(/^\/+/, "")}`)
+      .replaceAll("{path}", encodedPath);
+  }
+  return template.replaceAll("{path}", encodeURIComponent(workspacePath));
+}
 
 export type ProjectTab = "conversation" | "overview" | "work" | "issues" | "pulls" | "decisions" | "memory" | "library" | "metrics" | "settings";
 
@@ -26,6 +35,7 @@ export function ProjectHeader({ project: pid, current }: { project: string; curr
   const project = useStore((s) => s.projects[pid]);
   const decisions = useStore((s) => s.decisions);
   const proposals = useStore((s) => s.memoryProposals);
+  const caps = useCapabilities();
   const l = useLabels(pid);
   const open = useMemo(() => Object.values(decisions).filter((d) => d.project_id === pid && d.state === "open").length, [decisions, pid]);
   const toReview = useMemo(() => Object.values(proposals).filter((m) => m.project_id === pid && m.state === "proposed").length, [proposals, pid]);
@@ -41,6 +51,11 @@ export function ProjectHeader({ project: pid, current }: { project: string; curr
     { tab: "metrics", label: "Metrics" },
   ];
   if (!project) return null;
+  // Opens project.workspace_path (the full project workspace); we may later ask which repo inside it to open if this proves awkward for multi-repo projects.
+  const editorTpl = caps.editor_url_template?.trim();
+  const workspacePath = project.workspace_path?.trim();
+  const editorUrl = editorTpl && workspacePath ? buildEditorUrl(editorTpl, workspacePath) : null;
+  const editorWeb = editorUrl ? /^(https?:\/\/|\/)/.test(editorUrl) : false;
   return (
     <header className="project-header" data-testid="project-header">
       <div className="ph-name">
@@ -59,6 +74,21 @@ export function ProjectHeader({ project: pid, current }: { project: string; curr
             aria-current={t.tab === current ? "page" : undefined} data-testid={`nav-${t.tab}`}>{t.label}{t.count}</a>
         ))}
       </nav>
+      {editorUrl && (
+        <a
+          href={editorUrl}
+          className="ph-settings"
+          data-testid="open-in-vscode"
+          title={`Open ${workspacePath} in editor`}
+          {...(editorWeb ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <polyline points="16 18 22 12 16 6" />
+            <polyline points="8 6 2 12 8 18" />
+          </svg>
+          Open in VS Code
+        </a>
+      )}
       <a href={href({ name: "settings", project: pid })} className={"ph-settings" + (current === "settings" ? " on" : "")}
         aria-current={current === "settings" ? "page" : undefined} data-testid="nav-settings">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg>
