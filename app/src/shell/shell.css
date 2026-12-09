@@ -292,3 +292,22 @@ button.since-item { width: 100%; font: inherit; text-align: left; cursor: pointe
   flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px;
   font-size: 13px; color: var(--fg-dim);
 }
+
+/* Split button for "Open in <App>" in the project header (desktop app). */
+.ph-open-in { gap: 5px; }
+.ph-split {
+  flex: none; display: inline-flex; align-items: center;
+  border: 1px solid var(--line-2); border-radius: var(--radius-s);
+  background: var(--surface-1); overflow: hidden;
+}
+.ph-split-main, .ph-split-more {
+  height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border: 0; background: transparent; color: var(--fg-dim);
+  font: 13px/1 var(--sans); cursor: pointer;
+}
+.ph-split-main { padding: 0 8px 0 10px; }
+.ph-split-more {
+  width: 24px; padding: 0;
+  border-left: 1px solid var(--line);
+}
+.ph-split-main:hover, .ph-split-more:hover { background: var(--selection-subtle); color: var(--fg); }

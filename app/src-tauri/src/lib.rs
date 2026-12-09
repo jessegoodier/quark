@@ -146,12 +146,109 @@ fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     Ok(menu)
 }
 
+/// Checks whether `bin` exists as an executable on `PATH`.
+fn has_on_path(bin: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path)
+        .map(|d| d.join(bin))
+        .any(|p| p.is_file())
+}
+
+#[cfg(target_os = "macos")]
+fn has_macos_app(bundle_name: &str) -> bool {
+    if std::path::Path::new("/Applications").join(bundle_name).is_dir() {
+        return true;
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        if std::path::PathBuf::from(home)
+            .join("Applications")
+            .join(bundle_name)
+            .is_dir()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Lists desktop apps available on this machine for "Open in ...".
+/// Add future targets (e.g. "cursor", "bob") here and in `open_workspace_in_app`.
+#[tauri::command]
+fn available_desktop_apps() -> Vec<String> {
+    let mut apps = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        apps.push("finder".to_string());
+        if has_macos_app("VSCodium.app") || has_on_path("codium") {
+            apps.push("vscodium".to_string());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        apps.push("finder".to_string());
+        if has_on_path("codium") {
+            apps.push("vscodium".to_string());
+        }
+    }
+    apps
+}
+
+/// Opens a local project directory in the chosen desktop app (`finder`, `vscodium`, ...).
+#[tauri::command]
+fn open_workspace_in_app(path: String, app: String) -> Result<(), String> {
+    let dir = std::path::Path::new(&path);
+    if !dir.is_dir() {
+        return Err(format!("project folder does not exist: {path}"));
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = match app.as_str() {
+        "finder" => {
+            let mut c = std::process::Command::new("open");
+            c.arg("--").arg(dir);
+            c
+        }
+        "vscodium" => {
+            let mut c = std::process::Command::new("open");
+            c.args(["-a", "VSCodium", "--"]).arg(dir);
+            c
+        }
+        other => return Err(format!("unsupported desktop app: {other}")),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = match app.as_str() {
+        "finder" => {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(dir);
+            c
+        }
+        "vscodium" => {
+            let mut c = std::process::Command::new("codium");
+            c.arg(dir);
+            c
+        }
+        other => return Err(format!("unsupported desktop app: {other}")),
+    };
+    let status = cmd
+        .status()
+        .map_err(|e| format!("could not launch {app}: {e}"))?;
+    if !status.success() {
+        return Err(format!("{app} exited with status {status}"));
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
+        .invoke_handler(tauri::generate_handler![
+            available_desktop_apps,
+            open_workspace_in_app
+        ])
         .setup(|app| {
             use tauri_plugin_deep_link::DeepLinkExt;
             release::start_quarkbar(app.handle());

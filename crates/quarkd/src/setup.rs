@@ -215,6 +215,23 @@ pub async fn check_with(
         Some("Without it the library keeps those files in git as they are."),
         brew_fix("git-lfs"),
     ));
+    if !opts.hosted {
+        let vscodium = detect_vscodium(env).await;
+        checks.push(tool(
+            "vscodium",
+            "VSCodium",
+            false,
+            "Open project folders directly in VSCodium from Quark.",
+            vscodium.as_ref(),
+            Some("Without it Open in VSCodium is unavailable."),
+            Some(Fix {
+                label: "Install with Homebrew".into(),
+                command: "brew install --cask vscodium".into(),
+                runnable: brew.is_some(),
+                url: None,
+            }),
+        ));
+    }
     let tmux_old = tmux
         .as_ref()
         .and_then(|(_, v)| parse_version(v))
@@ -794,6 +811,25 @@ fn tool(
     }
 }
 
+/// Detects VSCodium via `codium` on PATH or macOS `.app` bundles.
+async fn detect_vscodium(env: &HostEnv) -> Option<(PathBuf, String)> {
+    if let Some(found) = version_of(env, "codium", &["--version"]).await {
+        return Some(found);
+    }
+    if cfg!(target_os = "macos") {
+        let system_app = PathBuf::from("/Applications/VSCodium.app");
+        if system_app.is_dir() {
+            return Some((system_app, "VSCodium.app".into()));
+        }
+        if let Some(user_app) = env.home_join("Applications/VSCodium.app") {
+            if user_app.is_dir() {
+                return Some((user_app, "VSCodium.app".into()));
+            }
+        }
+    }
+    None
+}
+
 /// The binary `name` on PATH and the first line of its version output.
 async fn version_of(env: &HostEnv, name: &str, args: &[&str]) -> Option<(PathBuf, String)> {
     let path = env.which(name)?;
@@ -1138,11 +1174,22 @@ mod tests {
         .await;
         assert!(report.get("github_ssh").is_none());
         assert!(report.get("disk").is_none());
+        assert!(report.get("vscodium").is_none());
         assert!(report
             .checks
             .iter()
             .filter_map(|c| c.fix.as_ref())
             .all(|f| !f.command.contains("brew ")));
+
+        let local = check_with(dir.path(), &harnesses, &CheckOptions::default()).await;
+        let codium = local.get("vscodium").expect("local setup lists optional vscodium");
+        assert!(!codium.required);
+        if codium.status == CheckStatus::Missing {
+            assert_eq!(
+                codium.fix.as_ref().map(|f| f.command.as_str()),
+                Some("brew install --cask vscodium")
+            );
+        }
     }
 
     #[test]
