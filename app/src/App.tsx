@@ -11,6 +11,7 @@ import { Palette } from "./Palette";
 import { checkFirstRun } from "./firstRun";
 import { markInstallSeen, seenInstall, setUpdateStatus, updateBanner, useUpdateStatus } from "./appUpdate";
 import { UpdateBannerView } from "./screens/Updates";
+import { ScreenBoundary } from "./shell/ScreenBoundary";
 import { Button } from "./ui";
 
 
@@ -60,7 +61,7 @@ export function App() {
         {health && caps.updates && <UpdateBar />}
         <div className="main-stage">
           <ShellToggle />
-          <RouteView />
+          <ScreenBoundary resetKey={JSON.stringify(route)}><RouteView /></ScreenBoundary>
         </div>
         {hasDock && <Dock ref={dock} mod={MOD} />}
         <ShellDrawer />
