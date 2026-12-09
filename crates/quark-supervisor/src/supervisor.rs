@@ -98,6 +98,11 @@ pub struct Config {
     /// The per-harness default models and efforts
     /// ([`quark_harness::defaults`]), read at each launch; `None` uses none.
     pub harness_defaults: Option<PathBuf>,
+    /// How long a worker waits in review or on a decision with nothing to
+    /// do (its screen unchanged, no message to or from it) before it is
+    /// parked: stopped, its worktree kept, and woken with its conversation
+    /// resumed when it is next sent a message. `None` never parks.
+    pub park_after: Option<Duration>,
 }
 
 impl Config {
@@ -119,9 +124,13 @@ impl Config {
             exit_grace: Duration::from_secs(3),
             agent_home: std::env::var_os("HOME").map(PathBuf::from),
             harness_defaults: None,
+            park_after: Some(PARK_AFTER),
         }
     }
 }
+
+/// How long a waiting worker idles before it is parked, by default.
+pub const PARK_AFTER: Duration = Duration::from_secs(10 * 60);
 
 /// Whether a harness has a conversation to continue in a directory, read
 /// from the harness's own session logs. With one, a worker the supervisor
@@ -204,6 +213,10 @@ pub struct Tick {
     pub resumed_spawns: usize,
     /// Done tasks' worktrees given back to the pool.
     pub released: usize,
+    /// Idle waiting workers stopped ([`Config::park_after`]).
+    pub parked: usize,
+    /// Parked workers started again because they were needed.
+    pub woken: usize,
 }
 
 /// A running worker and how long it has shown no screen change or worker
@@ -865,8 +878,10 @@ impl Supervisor {
         .await?;
         // A relaunch from an open decision keeps the task waiting on it:
         // the reference machine has no `Started` out of `NeedsDecision`, and
-        // the new worker reads the answer when it is steered in.
-        if self.state(project, task) != TaskState::NeedsDecision {
+        // the new worker reads the answer when it is steered in. A parked
+        // worker woken by a message keeps its task where it was, in review
+        // or waiting, as a running one told the same would.
+        if cause != Cause::Wake && self.state(project, task) != TaskState::NeedsDecision {
             self.transition(
                 project,
                 task,
@@ -1120,6 +1135,7 @@ impl Supervisor {
         )
         .await?;
         self.deliver(project, task).await?;
+        self.wake(project, task).await?;
         Ok(id)
     }
 
@@ -2092,10 +2108,19 @@ impl Supervisor {
                 }
             }
             t.delivered += self.deliver(project, task).await?;
+            if let Some(snap) = &snap {
+                t.parked += self.check_park(key, &g, &w, snap, state).await?;
+            }
             if state == TaskState::Running {
                 if let Some(snap) = &snap {
                     t.stale += self.check_stale(key, &g, snap).await?;
                 }
+            }
+        } else if w.parked_since().is_some() {
+            // Stopped on purpose: started again only when it is needed, and
+            // never counted as a crash.
+            if self.wake(project, task).await? {
+                t.woken += 1;
             }
         } else if active && !w.is_released() {
             // Ended earlier and not yet replaced (a crash between noticing
@@ -2124,7 +2149,7 @@ impl Supervisor {
                 .transition(project, task, TaskEvent::Failed { reason })
                 .await;
         }
-        let resume = self.resumable(w);
+        let resume = self.resumable(w).await;
         let what = if resume {
             "the same conversation, resumed"
         } else {
@@ -2140,21 +2165,171 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Park the worker if it has waited in review or on a decision with
+    /// nothing to do for [`Config::park_after`]: no screen change, no
+    /// message from it, none waiting for it or unanswered, no prompt on its
+    /// screen (answering one needs the screen), healthy, and able to
+    /// resume its conversation (a worker that would wake
+    /// without it is left running). It is stopped and its worktree kept;
+    /// [`Supervisor::wake`] starts it again. The caller holds the task's
+    /// lock. Returns 1 when it was parked.
+    async fn check_park(
+        &self,
+        key: &Key,
+        g: &Generation,
+        w: &Worker,
+        snap: &Snapshot,
+        state: TaskState,
+    ) -> Result<usize> {
+        let Some(after) = self.config.park_after else {
+            return Ok(0);
+        };
+        if !matches!(state, TaskState::InReview | TaskState::NeedsDecision) {
+            return Ok(0);
+        }
+        let screen = hash(&snap.bytes);
+        let idle = {
+            let mut watches = self.watches.lock().unwrap();
+            let Some(watch) = watches.get_mut(key).filter(|x| x.generation == g.id) else {
+                return Ok(0);
+            };
+            if watch.screen != screen {
+                watch.screen = screen;
+                watch.active_at = Instant::now();
+                return Ok(0);
+            }
+            if watch.prompt.is_some() {
+                return Ok(0);
+            }
+            watch.active_at.elapsed()
+        };
+        if idle < after
+            || w.undelivered().next().is_some()
+            || w.unanswered().is_some()
+            || w.health().is_some()
+            || prompt::detect(&ready::viewport(snap)).is_some()
+            || !self.resumable(w).await
+        {
+            return Ok(0);
+        }
+        let (project, task) = key;
+        tracing::info!(%project, %task, generation = %g.id, idle_secs = idle.as_secs(), "parking an idle worker");
+        self.record(
+            project,
+            task,
+            SupervisorEvent::Parked {
+                generation: g.id.clone(),
+                idle_secs: idle.as_secs(),
+            },
+        )
+        .await?;
+        self.stop(project, task, g).await?;
+        Ok(1)
+    }
+
+    /// Start a parked worker again now, for a person who opened its
+    /// terminal: told to wait for their message rather than to carry on.
+    /// Returns whether it woke; a worker that is not parked, or whose task
+    /// finished, is left as it is.
+    pub async fn wake_now(&self, project: &ProjectId, task: &TaskId) -> Result<bool> {
+        let key = (project.clone(), task.clone());
+        let _guard = self.lock(&key).await;
+        self.refresh().await?;
+        self.wake_parked(project, task, true).await
+    }
+
+    /// Start a parked worker again if it is needed: a message is waiting
+    /// for it, or its task is running again (its decision was answered).
+    /// The caller holds the task's lock. Returns whether it woke.
+    async fn wake(&self, project: &ProjectId, task: &TaskId) -> Result<bool> {
+        self.wake_parked(project, task, false).await
+    }
+
+    /// [`Supervisor::wake`], or with `opened` whether needed or not. It
+    /// continues its conversation when it can, else starts fresh in the
+    /// same worktree with what it missed. A finished task's worker stays
+    /// stopped.
+    async fn wake_parked(&self, project: &ProjectId, task: &TaskId, opened: bool) -> Result<bool> {
+        let w = self.worker(project, task)?;
+        if w.parked_since().is_none() || w.is_released() {
+            return Ok(false);
+        }
+        let state = self.state(project, task);
+        let waiting = w.undelivered().next().is_some();
+        let needed = opened
+            || waiting
+            || matches!(
+                state,
+                TaskState::Running | TaskState::Blocked | TaskState::Paused
+            );
+        if state.is_finished() || !needed {
+            return Ok(false);
+        }
+        // A host asleep is woken first, so its conversation can be found.
+        if let Some(h) = &w.assignment.host {
+            self.host_ready(h).await?;
+        }
+        let resume = self.resumable(&w).await;
+        let mut note = String::from("You were stopped while you waited, to free resources. ");
+        note.push_str(match resume {
+            true => "This resumes your conversation in the same worktree. ",
+            false => {
+                "This is a new session in the same worktree, which still has all of your work: \
+                 check `git status` and the log. "
+            }
+        });
+        note.push_str(match (opened, waiting) {
+            (true, false) => {
+                "A person opened your terminal: wait for their message and do nothing until it \
+                 comes."
+            }
+            _ => "Read what follows and carry on.",
+        });
+        tracing::info!(%project, %task, resume, opened, "waking a parked worker");
+        self.launch(project, task, Cause::Wake, Some(&note), None, resume)
+            .await?;
+        Ok(true)
+    }
+
     /// Whether the worker's next generation can continue its conversation:
     /// its harness resumes, and has logged a conversation in the worktree
-    /// since this task took it.
-    fn resumable(&self, w: &Worker) -> bool {
-        let (Some(conversations), Some(worktree)) = (&self.conversations, &w.worktree) else {
+    /// since this task took it. On a worker host the host is asked, while
+    /// it is connected.
+    async fn resumable(&self, w: &Worker) -> bool {
+        let Some(worktree) = &w.worktree else {
             return false;
         };
         let harness = w
             .current
             .as_ref()
             .map_or(&w.assignment.harness, |g| &g.harness);
-        self.manifests.resolve(harness).is_some_and(|m| {
-            !m.launch.resume.is_empty()
-                && conversations.exists(m, &worktree.path, &w.assignment.env, w.worktree_at)
-        })
+        let Some(m) = self.manifests.resolve(harness) else {
+            return false;
+        };
+        if !m.launch.can_resume() {
+            return false;
+        }
+        match &w.assignment.host {
+            None => self
+                .conversations
+                .as_ref()
+                .is_some_and(|c| c.exists(m, &worktree.path, &w.assignment.env, w.worktree_at)),
+            Some(h) => {
+                let Some(place) = self.hosts.as_ref().and_then(|hs| hs.connected(h)) else {
+                    return false;
+                };
+                match place
+                    .has_conversation(m, &worktree.path, w.worktree_at)
+                    .await
+                {
+                    Ok(found) => found,
+                    Err(e) => {
+                        tracing::warn!(task = %w.task, host = %h, error = %e, "could not look for the worker's conversation on its host");
+                        false
+                    }
+                }
+            }
+        }
     }
 
     /// Watch the worker's screen for a prompt waiting for a keypress. One

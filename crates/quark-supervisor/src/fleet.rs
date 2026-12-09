@@ -133,6 +133,13 @@ pub struct Unhealthy {
     pub since: SystemTime,
 }
 
+/// A worker stopped while it waited, to be woken when it is needed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parked {
+    pub generation: String,
+    pub since: SystemTime,
+}
+
 /// The worker generation currently on a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Generation {
@@ -183,6 +190,10 @@ pub struct Worker {
     /// Set while the current generation cannot work until a person acts.
     #[serde(default)]
     pub unhealthy: Option<Unhealthy>,
+    /// Set while the current generation is parked: stopped on purpose while
+    /// its task waited, not ended.
+    #[serde(default)]
+    pub parked: Option<Parked>,
     /// How the worktree went back, once it has.
     pub released: Option<ReturnOutcome>,
 }
@@ -211,6 +222,15 @@ impl Worker {
             })
     }
 
+    /// When the current generation was parked, while it is.
+    pub fn parked_since(&self) -> Option<SystemTime> {
+        let current = self.current.as_ref()?;
+        self.parked
+            .as_ref()
+            .filter(|p| p.generation == current.id)
+            .map(|p| p.since)
+    }
+
     /// Why the current generation cannot work, while it cannot.
     pub fn health(&self) -> Option<&Unhealthy> {
         let current = self.current.as_ref()?;
@@ -237,9 +257,10 @@ impl Worker {
                 effort,
             } => {
                 self.unhealthy = None;
+                self.parked = None;
                 self.recoveries = match cause {
                     Cause::Recover => self.recoveries + 1,
-                    Cause::Spawn | Cause::Relaunch => 0,
+                    Cause::Spawn | Cause::Relaunch | Cause::Wake => 0,
                 };
                 self.current = Some(Generation {
                     id: generation,
@@ -298,6 +319,14 @@ impl Worker {
                 if let Some(g) = self.current.as_mut().filter(|g| g.id == generation) {
                     g.exited = Some(code);
                     g.in_turn = false;
+                }
+            }
+            SupervisorEvent::Parked { generation, .. } => {
+                if self.current.as_ref().is_some_and(|g| g.id == generation) {
+                    self.parked = Some(Parked {
+                        generation,
+                        since: at,
+                    });
                 }
             }
             SupervisorEvent::Released { outcome } => self.released = Some(outcome),
@@ -476,6 +505,7 @@ impl ReadModel for Fleet {
                         recoveries: 0,
                         steers: Vec::new(),
                         unhealthy: None,
+                        parked: None,
                         released: None,
                     },
                 );

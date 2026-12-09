@@ -1417,6 +1417,16 @@ impl quark_supervisor::HostPlace for HereAsThere {
         Ok(())
     }
 
+    /// Every worker there has logged its conversation.
+    async fn has_conversation(
+        &self,
+        _: &quark_core::HarnessManifest,
+        _: &std::path::Path,
+        _: Option<std::time::SystemTime>,
+    ) -> quark_core::Result<bool> {
+        Ok(true)
+    }
+
     async fn prepare(
         &self,
         _: &quark_core::HarnessManifest,
@@ -1476,4 +1486,170 @@ async fn a_worker_on_a_worker_host_keeps_its_files_and_environment_there() {
     let mut req = env.request("t2");
     req.assignment.host = Some(quark_core::HostId::from("gone"));
     assert!(sup.spawn(req).await.is_err());
+}
+
+/// A supervisor that parks a waiting worker as soon as its screen settles.
+async fn parking(env: &Env, conversations: bool) -> quark_supervisor::Supervisor {
+    let mut config = env.config();
+    config.park_after = Some(std::time::Duration::ZERO);
+    let sup = env
+        .supervisor_with(Arc::new(PtySupervisor::new()), config)
+        .await;
+    match conversations {
+        true => sup.with_conversations(Arc::new(Logged)),
+        false => sup,
+    }
+}
+
+#[tokio::test]
+async fn a_worker_waiting_in_review_is_parked_then_woken_by_a_message() {
+    let env = Env::new();
+    let sup = parking(&env, true).await;
+    let (p, t) = ids("t1");
+    let first = sup.spawn(env.request("t1")).await.unwrap().current.unwrap();
+    sup.steer(&p, &t, "ship it").await.unwrap();
+    eventually("parked in review", async || {
+        sup.tick().await.unwrap();
+        let (record, w) = sup.task(&p, &t).unwrap();
+        record.state == TaskState::InReview && w.parked_since().is_some()
+    })
+    .await;
+    let w = sup.task(&p, &t).unwrap().1;
+    assert_eq!(w.current.as_ref().unwrap().id, first.id);
+    assert!(
+        w.current.unwrap().exited.is_some(),
+        "its session was stopped"
+    );
+
+    // Stopped on purpose: never recovered, and nothing wakes it unasked.
+    for _ in 0..3 {
+        let tick = sup.tick().await.unwrap();
+        assert_eq!((tick.recovered, tick.woken), (0, 0));
+    }
+    assert!(sup.task(&p, &t).unwrap().1.parked_since().is_some());
+
+    // A message wakes it at once, in its conversation, still in review.
+    sup.steer(&p, &t, "fix the failing check").await.unwrap();
+    let (record, w) = sup.task(&p, &t).unwrap();
+    assert_eq!(record.state, TaskState::InReview);
+    assert!(w.parked_since().is_none());
+    assert_eq!(w.recoveries, 0);
+    let woken = w.current.unwrap();
+    assert_eq!(woken.cause, Cause::Wake);
+    assert!(woken.exited.is_none());
+    eventually("the woken worker", async || {
+        let got = received(&env, "t1", &woken.id);
+        got.contains(&"args: --continue".to_string())
+            && got
+                .iter()
+                .any(|l| l.starts_with("You were stopped while you waited"))
+            && got.iter().any(|l| l == "- fix the failing check")
+    })
+    .await;
+    assert!(!received(&env, "t1", &woken.id).contains(&"Fix the parser.".to_string()));
+}
+
+#[tokio::test]
+async fn a_parked_worker_wakes_when_its_decision_is_answered() {
+    let env = Env::new();
+    let sup = parking(&env, true).await;
+    let (p, t) = ids("t1");
+    sup.spawn(env.request("t1")).await.unwrap();
+    sup.steer(&p, &t, "ask now").await.unwrap();
+    eventually("parked on its decision", async || {
+        sup.tick().await.unwrap();
+        let (record, w) = sup.task(&p, &t).unwrap();
+        record.state == TaskState::NeedsDecision && w.parked_since().is_some()
+    })
+    .await;
+
+    sup.answer(&p, &t, "k1", "left").await.unwrap();
+    let (record, w) = sup.task(&p, &t).unwrap();
+    assert_eq!(record.state, TaskState::Running);
+    let woken = w.current.unwrap();
+    assert_eq!(woken.cause, Cause::Wake);
+    eventually("the answer", async || {
+        received(&env, "t1", &woken.id)
+            .iter()
+            .any(|l| l == "- Answer to [k1]: left")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_worker_that_cannot_resume_is_never_parked() {
+    let env = Env::new();
+    let sup = parking(&env, false).await;
+    let (p, t) = ids("t1");
+    let g = sup.spawn(env.request("t1")).await.unwrap().current.unwrap();
+    sup.steer(&p, &t, "ship it").await.unwrap();
+    eventually("review", async || {
+        sup.tick().await.unwrap();
+        sup.task(&p, &t).unwrap().0.state == TaskState::InReview
+    })
+    .await;
+    for _ in 0..3 {
+        assert_eq!(sup.tick().await.unwrap().parked, 0);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let w = sup.task(&p, &t).unwrap().1;
+    assert!(w.parked_since().is_none());
+    assert_eq!(w.current.unwrap(), g);
+}
+
+#[tokio::test]
+async fn a_worker_on_a_worker_host_is_parked_and_resumed_there() {
+    let env = Env::new();
+    let there = env.dir.path().join("there");
+    let sup = parking(&env, false).await.with_hosts(Arc::new(HereAsThere {
+        root: there.clone(),
+        reads: Arc::default(),
+    }));
+    let (p, t) = ids("t1");
+    let mut req = env.request("t1");
+    req.assignment.host = Some(quark_core::HostId::from("m1"));
+    sup.spawn(req).await.unwrap();
+    sup.steer(&p, &t, "ship it").await.unwrap();
+    eventually("parked in review", async || {
+        sup.tick().await.unwrap();
+        sup.task(&p, &t).unwrap().1.parked_since().is_some()
+    })
+    .await;
+    sup.steer(&p, &t, "fix the failing check").await.unwrap();
+    let woken = sup.task(&p, &t).unwrap().1.current.unwrap();
+    assert_eq!(woken.cause, Cause::Wake);
+    assert!(woken.dir.starts_with(&there));
+    eventually("resumed there", async || {
+        std::fs::read_to_string(woken.dir.join("received"))
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l == "args: --continue")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn opening_a_parked_workers_terminal_wakes_it_to_wait() {
+    let env = Env::new();
+    let sup = parking(&env, true).await;
+    let (p, t) = ids("t1");
+    sup.spawn(env.request("t1")).await.unwrap();
+    // Not parked: nothing to wake.
+    assert!(!sup.wake_now(&p, &t).await.unwrap());
+    sup.steer(&p, &t, "ship it").await.unwrap();
+    eventually("parked in review", async || {
+        sup.tick().await.unwrap();
+        sup.task(&p, &t).unwrap().1.parked_since().is_some()
+    })
+    .await;
+    assert!(sup.wake_now(&p, &t).await.unwrap());
+    let (record, w) = sup.task(&p, &t).unwrap();
+    assert_eq!(record.state, TaskState::InReview);
+    let woken = w.current.unwrap();
+    eventually("told to wait", async || {
+        received(&env, "t1", &woken.id)
+            .iter()
+            .any(|l| l.contains("A person opened your terminal: wait for their message"))
+    })
+    .await;
 }
