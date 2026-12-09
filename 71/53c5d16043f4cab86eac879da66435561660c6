@@ -1,0 +1,141 @@
+.agents/skills/verify-quark/bin/browser.mjs
+  s_4138f06d33070f::t_37b52db5dc7c32 76-82
+.agents/skills/verify-quark/bin/journey-durability
+  s_4138f06d33070f::t_3fc89bc20f0ff1 140,145,147-156
+.agents/skills/verify-quark/bin/journey-native
+  s_4138f06d33070f::t_27b408684513bf 232-235,252-261,273,280
+.agents/skills/verify-quark/bin/quark-verify
+  s_4138f06d33070f::t_06d696b5215c1a 5,62-65,75,81-82,97-130,135,137,190-196,205-207,217,219,229,241-246,441
+.github/workflows/release.yml
+  s_4138f06d33070f::t_ddf5a3926c1054 70-72,75-79,90-94,99,327
+Cargo.lock
+  s_4138f06d33070f::t_044bd0e6c82816 602-607,819-828,1964-1976,2040-2041,2044-2048,2051-2052,2196-2201
+Cargo.toml
+  s_4138f06d33070f::t_568e83c1b9a3af 48
+api/openapi.json
+  s_4138f06d33070f::t_efd563ada89341 7545-7662,10354-10386,11277-11296,12987-12993,13471-13474,13486-13493,18217-18218
+app/src/App.tsx
+  s_4138f06d33070f::t_3ecf856dfca04e 2,4,7,14,25,36-39,58-64,66,74-123,141,154-156
+app/src/Palette.tsx
+  s_4138f06d33070f::t_77cbe39b8c2807 7,15,53
+app/src/api.test.ts
+  s_4138f06d33070f::t_a4b309d7650d44 2-5,7,9,123-180
+app/src/api/client.ts
+  s_4138f06d33070f::t_5d0167d2a7feaf 16-28,47-51,53-55,63-69,72,77-82,90-96,98,100-105,108-117
+app/src/api/projects.ts
+  s_4138f06d33070f::t_542d55ba850b9f 3,50-58,67-72,80-81
+app/src/api/setup.ts
+  s_4138f06d33070f::t_e141d18bc18652 6
+app/src/api/terminals.ts
+  s_4138f06d33070f::t_ff5f32ecef41c6 6-7,9,12,15-18,22-27
+app/src/appUpdate.ts
+  s_4138f06d33070f::t_ebd70abce81ecc 4,6,70-81,83-84,89-92,97,103-112,114
+app/src/components/ChangeAgent.tsx
+  s_4138f06d33070f::t_0d2003cb67ee44 8,18,22-27,30,33
+app/src/components/CoordinatorContext.tsx
+  s_4138f06d33070f::t_0f873a784bb290 10,21,25,30,34-35
+app/src/components/hosts/ProjectHostSlice.tsx
+  s_4138f06d33070f::t_0166e430010e43 6,16-17,22,24-28,32-33
+app/src/screens/Accounts.tsx
+  s_4138f06d33070f::t_60d7627d2690d8 15,25-26,32-36,38,45-46,48,77-78,87,95,100,133,212,265,400,403,405,407,418,423,429
+app/src/screens/Hosts.tsx
+  s_4138f06d33070f::t_a8b78c308b9b02 6,19,25,27-31,35
+app/src/screens/NewProject.tsx
+  s_4138f06d33070f::t_f678560dd6af5d 8,30,130
+app/src/screens/Projects.tsx
+  s_4138f06d33070f::t_b3fc66d31e9a10 6,28,55,62
+app/src/screens/Setup.tsx
+  s_4138f06d33070f::t_cf6e96d47aa429 5,7-9,17-18,52,67,91-98,101-106
+app/src/screens/dashboard/Overview.tsx
+  s_4138f06d33070f::t_0a037a02aa8571 8,37-38,48,50-61,65,111-116
+app/src/screens/dashboard/Settings.tsx
+  s_4138f06d33070f::t_3c5033ac529cd9 7,33,77-84
+app/src/shell/AppMenu.tsx
+  s_4138f06d33070f::t_32359607664a99 6,31,33-43,53,55-56
+app/src/shell/LeftList.tsx
+  s_4138f06d33070f::t_d95a95e4084b0e 7,29,78-81
+app/src/shell/ProjectHeader.tsx
+  s_4138f06d33070f::t_54b8776eee2da6 5,10-18,38,54-58,77-91
+app/src/shell/ShellDrawer.tsx
+  s_4138f06d33070f::t_45d571aa75cea4 1-292
+app/src/shell/projectHeader.test.ts
+  s_4138f06d33070f::t_d9b61227bbe156 1-19
+app/src/shell/shell.css
+  s_4138f06d33070f::t_e52dac99250927 227-294
+app/src/store.test.ts
+  s_4138f06d33070f::t_91b125b4248b70 1-6,175-348
+app/src/store.ts
+  s_4138f06d33070f::t_80660e42ddeb2e 3,5-6,11-13,73,81-112,644-727,741,743-745,747-774,781-783,785,792-793,796-797,800,802-806
+app/src/terminal.ts
+  s_4138f06d33070f::t_29f7baf749224c 129,159-171
+crates/quark-coordinator/src/coordinator.rs
+  s_4138f06d33070f::t_e82a14badac639 702-723,813-909
+crates/quark-harness/manifests/claude-code.toml
+  s_4138f06d33070f::t_ae520d877608f4 28
+crates/quark-harness/src/account.rs
+  s_4138f06d33070f::t_7f5c9d71f2c2c2 46-54,102-111,173-221
+crates/quark-supervisor/src/fleet.rs
+  s_4138f06d33070f::t_bb954b789ced91 152-157,255-256,300,365-383,407-436,522-831
+crates/quark-supervisor/src/supervisor.rs
+  s_4138f06d33070f::t_0710037360e47a 471-480
+crates/quark-systems/src/service.rs
+  s_4138f06d33070f::t_12634589088bff 23-69,86-122
+crates/quark-systems/src/terminal.rs
+  s_4138f06d33070f::t_f20fa11dacd470 14-26
+crates/quark-triggers/src/engine.rs
+  s_4138f06d33070f::t_d7eee506813b1b 322-356,861-1046
+crates/quarkd/src/api/accounts.rs
+  s_4138f06d33070f::t_5b4bb008bbfaea 1-3,18,21-31,97,100-102,177,180,203,207,233,236,258,262,283,286
+crates/quarkd/src/api/artifacts.rs
+  s_4138f06d33070f::t_97c07c8ae97523 6-7,9,550-558
+crates/quarkd/src/api/credentials.rs
+  s_4138f06d33070f::t_49456713ddc77b 5-8,14-25,75,79,103,106
+crates/quarkd/src/api/mod.rs
+  s_4138f06d33070f::t_a2117e690336a3 230-239,245-246,253-254,262-276,278,286-290
+crates/quarkd/src/api/pull_requests.rs
+  s_4138f06d33070f::t_e03afd03885fbb 5-6,8,288,308
+crates/quarkd/src/api/routes.rs
+  s_4138f06d33070f::t_da9c4d0efcb4c0 1-2,4,40-43,56-58,394,401,1258,1263
+crates/quarkd/src/api/setup.rs
+  s_4138f06d33070f::t_5e6d30bbf6fbb1 4-6,10-18,30-35,53,56-58
+crates/quarkd/src/api/terminals.rs
+  s_4138f06d33070f::t_68ce86ffaa7e20 4-7,11,14,77-144,166,173,228-237,242,249,256-257
+crates/quarkd/src/config.rs
+  s_4138f06d33070f::t_7a1f268523b534 2,6-7,13-27,42-62,79-146
+crates/quarkd/src/guard.rs
+  s_4138f06d33070f::t_4af14f1e545ca4 1-301
+crates/quarkd/src/internal.rs
+  s_4138f06d33070f::t_d5ffb674a7808b 1-122
+crates/quarkd/src/lib.rs
+  s_4138f06d33070f::t_aa38af246929bd 38,44,62,136-139,143-152,163-166,176-179,533-540,544-545,547,550,552-556,561-594
+crates/quarkd/src/main.rs
+  s_4138f06d33070f::t_2e511e52088bc3 305-338,512-522
+crates/quarkd/src/runtime.rs
+  s_4138f06d33070f::t_f02d559abdbf4a 1-92
+crates/quarkd/src/secrets.rs
+  s_4138f06d33070f::t_d8a8a60c9bd0ce 150-175
+crates/quarkd/src/sessions/mod.rs
+  s_4138f06d33070f::t_2c69a638f4da4b 277,312,333-336,344-459,604-621,627,629-630,786-789,1061
+crates/quarkd/src/setup.rs
+  s_4138f06d33070f::t_6f8f901ef25e1c 74-87,135,137-145,147,171-178,186-196,207,216,229,234-243,253-257,259-261,274,303,313,315,409,420-434,505,559,566,571,620,656-674,741,757,883-893,947,1049-1055,1065-1071,1075-1081,1089-1097,1100-1110,1119,1122,1126-1147
+crates/quarkd/tests/api.rs
+  s_4138f06d33070f::t_990364f44aab8e 1383-1478
+crates/quarkd/tests/hosted.rs
+  s_4138f06d33070f::t_cd0cd8d8d4cc3e 1-601
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7153c5d16043f4cab86eac879da66435561660c6",
+  "prompts": {},
+  "sessions": {
+    "s_4138f06d33070f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f595c9e3-b5cf-48e2-8bc2-4462fb403114",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
