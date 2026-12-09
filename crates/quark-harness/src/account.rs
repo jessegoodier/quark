@@ -185,7 +185,8 @@ mod tests {
         };
 
         // CLAUDE_CODE_USE_BEDROCK truthy values -> Configured; falsy -> Unknown.
-        env.vars.insert("CLAUDE_CODE_USE_BEDROCK".into(), "0".into());
+        env.vars
+            .insert("CLAUDE_CODE_USE_BEDROCK".into(), "0".into());
         assert_eq!(auth_status(claude, &env, None).state, AuthState::Unknown);
 
         env.vars

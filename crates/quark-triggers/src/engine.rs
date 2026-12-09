@@ -331,8 +331,8 @@ impl Engine {
                 Condition::Every { secs } if *secs > 0 => {
                     // TODO: consider ignoring Every rules shorter than 1 hour once sleep/wake policy is finalized so frequent rules cannot prevent sleep.
                     i64::try_from(*secs).ok().and_then(|period| {
-                        let next_ts = (now.unix_timestamp().div_euclid(period) + 1)
-                            .checked_mul(period)?;
+                        let next_ts =
+                            (now.unix_timestamp().div_euclid(period) + 1).checked_mul(period)?;
                         OffsetDateTime::from_unix_timestamp(next_ts).ok()
                     })
                 }
@@ -889,7 +889,8 @@ mod tests {
     #[tokio::test]
     async fn next_due_computes_earliest_scheduled_trigger() {
         let dir = tempfile::tempdir().unwrap();
-        let log = Arc::new(quark_eventlog::SqliteEventLog::open(dir.path().join("events.db")).unwrap());
+        let log =
+            Arc::new(quark_eventlog::SqliteEventLog::open(dir.path().join("events.db")).unwrap());
         let engine = Engine::open(
             log,
             HostId::from("h"),
@@ -981,7 +982,9 @@ mod tests {
                     rule: Rule::new(
                         "every-300",
                         Condition::Every { secs: 300 },
-                        Action::Wake { note: "tick".into() },
+                        Action::Wake {
+                            note: "tick".into(),
+                        },
                     ),
                     by: "u".into(),
                 },
@@ -1000,7 +1003,9 @@ mod tests {
                     rule: Rule::new(
                         "at-soon",
                         Condition::At { at: ts(1_100) },
-                        Action::Wake { note: "soon".into() },
+                        Action::Wake {
+                            note: "soon".into(),
+                        },
                     ),
                     by: "u".into(),
                 },
@@ -1014,7 +1019,9 @@ mod tests {
                     rule: Rule::new(
                         "at-later",
                         Condition::At { at: ts(1_500) },
-                        Action::Wake { note: "later".into() },
+                        Action::Wake {
+                            note: "later".into(),
+                        },
                     ),
                     by: "u".into(),
                 },

@@ -227,7 +227,11 @@ const MODULES: &[Module] = &[
 ];
 
 pub fn router(state: AppState) -> Router {
-    router_with_runtime(state, Arc::new(crate::runtime::DaemonRuntime::default()), &[])
+    router_with_runtime(
+        state,
+        Arc::new(crate::runtime::DaemonRuntime::default()),
+        &[],
+    )
 }
 
 /// Builds the `/v1` browser API router with runtime flags (`DaemonRuntime`)

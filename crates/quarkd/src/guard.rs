@@ -50,7 +50,10 @@ pub fn apply_loopback_guard(router: Router, extra_origins: Vec<String>) -> Route
 }
 
 async fn loopback_check(req: Request, next: Next, allowed_origins: &[String]) -> Response {
-    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
     if !host.is_some_and(is_loopback_host) {
         tracing::warn!(host = ?host, path = %req.uri().path(), "rejected non-loopback Host");
         return forbidden("host_not_allowed", "Host header must be a loopback address");
@@ -184,7 +187,10 @@ pub fn inject_hosted_meta(html: &str) -> String {
 }
 
 async fn hosted_origin_check(req: Request, next: Next) -> Response {
-    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
     let Some(host) = host.map(str::trim).filter(|h| !h.is_empty()) else {
         return forbidden("host_missing", "Host header is required");
     };
@@ -283,11 +289,26 @@ mod tests {
 
     #[test]
     fn hosted_origin_matching() {
-        assert!(origin_matches_host("https://ws.quark.example", "ws.quark.example"));
-        assert!(origin_matches_host("https://ws.quark.example:443", "ws.quark.example"));
-        assert!(origin_matches_host("http://127.0.0.1:8080", "127.0.0.1:8080"));
-        assert!(!origin_matches_host("https://evil.example", "ws.quark.example"));
-        assert!(!origin_matches_host("http://127.0.0.1:9999", "127.0.0.1:8080"));
+        assert!(origin_matches_host(
+            "https://ws.quark.example",
+            "ws.quark.example"
+        ));
+        assert!(origin_matches_host(
+            "https://ws.quark.example:443",
+            "ws.quark.example"
+        ));
+        assert!(origin_matches_host(
+            "http://127.0.0.1:8080",
+            "127.0.0.1:8080"
+        ));
+        assert!(!origin_matches_host(
+            "https://evil.example",
+            "ws.quark.example"
+        ));
+        assert!(!origin_matches_host(
+            "http://127.0.0.1:9999",
+            "127.0.0.1:8080"
+        ));
         assert!(!origin_matches_host("null", "ws.quark.example"));
     }
 

@@ -97,7 +97,11 @@ pub async fn create(
     Extension(rt): Extension<Arc<DaemonRuntime>>,
     Json(input): Json<CreateAccount>,
 ) -> Result<(StatusCode, Json<Account>), ApiError> {
-    if input.api_key.as_deref().is_some_and(|k| !k.trim().is_empty()) {
+    if input
+        .api_key
+        .as_deref()
+        .is_some_and(|k| !k.trim().is_empty())
+    {
         ensure_keychain(&rt)?;
     }
     let account = state.accounts.create(input).await?;

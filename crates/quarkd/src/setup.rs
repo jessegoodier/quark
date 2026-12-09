@@ -1135,10 +1135,7 @@ mod tests {
         assert_eq!(c.fix.unwrap().command, "gh auth login");
 
         // Hosted mode points failed GitHub auth at the platform connect URL.
-        let hosted = gh_auth_check(
-            Some(&GhAuth::Accounts(vec![])),
-            Some("/settings/github"),
-        );
+        let hosted = gh_auth_check(Some(&GhAuth::Accounts(vec![])), Some("/settings/github"));
         assert_eq!(hosted.status, CheckStatus::Missing);
         let fix = hosted.fix.unwrap();
         assert_eq!(fix.label, "Connect GitHub");
@@ -1182,7 +1179,9 @@ mod tests {
             .all(|f| !f.command.contains("brew ")));
 
         let local = check_with(dir.path(), &harnesses, &CheckOptions::default()).await;
-        let codium = local.get("vscodium").expect("local setup lists optional vscodium");
+        let codium = local
+            .get("vscodium")
+            .expect("local setup lists optional vscodium");
         assert!(!codium.required);
         if codium.status == CheckStatus::Missing {
             assert_eq!(

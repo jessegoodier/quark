@@ -1383,10 +1383,8 @@ async fn cors_allows_only_the_desktop_app() {
 #[tokio::test]
 async fn loopback_guard_blocks_evil_origin_ws_and_evil_host() {
     let h = harness().await;
-    let guarded = quarkd::guard::apply_loopback_guard(
-        h.app.clone(),
-        vec!["http://127.0.0.1:24201".into()],
-    );
+    let guarded =
+        quarkd::guard::apply_loopback_guard(h.app.clone(), vec!["http://127.0.0.1:24201".into()]);
 
     // DNS rebinding: non-loopback Host is refused with 403.
     let res = guarded

@@ -840,7 +840,8 @@ mod tests {
     #[tokio::test]
     async fn any_in_turn_and_last_turn_at_track_open_and_ended_turns() {
         let dir = tempfile::tempdir().unwrap();
-        let log = Arc::new(quark_eventlog::SqliteEventLog::open(dir.path().join("events.db")).unwrap());
+        let log =
+            Arc::new(quark_eventlog::SqliteEventLog::open(dir.path().join("events.db")).unwrap());
         let coord = Coordinator::open(
             log,
             HostId::from("h"),

@@ -303,7 +303,11 @@ struct ServeArgs {
     #[arg(long, env = "QUARK_USER_MEMORY")]
     user_memory: Option<PathBuf>,
     /// Extra allowed `Origin` headers on the loopback listener (comma-separated or repeated).
-    #[arg(long = "allow-origin", env = "QUARKD_ALLOW_ORIGINS", value_delimiter = ',')]
+    #[arg(
+        long = "allow-origin",
+        env = "QUARKD_ALLOW_ORIGINS",
+        value_delimiter = ','
+    )]
     allow_origins: Vec<String>,
     /// Optional non-loopback address to serve the web app and browser `/v1` API
     /// (without `/v1/worker/*`, `/v1/coordinator/*`, or internal probes).

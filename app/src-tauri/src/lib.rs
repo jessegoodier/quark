@@ -158,7 +158,10 @@ fn has_on_path(bin: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 fn has_macos_app(bundle_name: &str) -> bool {
-    if std::path::Path::new("/Applications").join(bundle_name).is_dir() {
+    if std::path::Path::new("/Applications")
+        .join(bundle_name)
+        .is_dir()
+    {
         return true;
     }
     if let Some(home) = std::env::var_os("HOME") {

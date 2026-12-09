@@ -115,8 +115,12 @@ async fn hosted_listener_serves_app_blocks_cross_origin_and_hides_internal_route
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let html = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
-    assert!(html.contains(r#"<meta name="quark-hosted" content="1" />"#), "{html}");
+    let html =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(
+        html.contains(r#"<meta name="quark-hosted" content="1" />"#),
+        "{html}"
+    );
 
     // 2. Static asset loads cleanly.
     let res = hosted
@@ -310,7 +314,8 @@ async fn idle_probe_reports_busy_waiting_activity_and_next_due() {
         Some(triggers.clone()),
     );
     state.engine = engine.clone();
-    let projector = Projector::new(store.clone(), engine.clone()).with_session_roots(Default::default());
+    let projector =
+        Projector::new(store.clone(), engine.clone()).with_session_roots(Default::default());
     let activity_tracker = Arc::new(ActivityTracker::new());
     let runtime = Arc::new(DaemonRuntime {
         instance_id: "inst-1".into(),
@@ -389,7 +394,9 @@ async fn idle_probe_reports_busy_waiting_activity_and_next_due() {
             Rule::new(
                 "hourly",
                 Condition::Every { secs: 3600 },
-                Action::Inbox { body: "ping".into() },
+                Action::Inbox {
+                    body: "ping".into(),
+                },
             ),
             "test",
         )
@@ -432,7 +439,9 @@ async fn idle_probe_reports_busy_waiting_activity_and_next_due() {
             Rule::new(
                 "once",
                 Condition::At { at: earlier_at },
-                Action::Inbox { body: "once".into() },
+                Action::Inbox {
+                    body: "once".into(),
+                },
             ),
             "test",
         )
@@ -508,7 +517,8 @@ async fn shell_terminal_lifecycle_over_tmux() {
     let home = tempfile::tempdir().unwrap();
     let run_dir = tempfile::tempdir_in("/tmp").unwrap();
     let store = Arc::new(Store::open_in_memory().unwrap());
-    let sessions = quarkd::sessions::Sessions::detect(None, run_dir.path().to_path_buf(), store.clone());
+    let sessions =
+        quarkd::sessions::Sessions::detect(None, run_dir.path().to_path_buf(), store.clone());
     let state = test_state(home.path(), store, sessions.clone(), None);
     let app = api::router(state);
 

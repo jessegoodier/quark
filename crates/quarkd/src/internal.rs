@@ -70,15 +70,9 @@ pub async fn compute_activity(
         Some(c) => c.any_in_turn().await,
         None => false,
     };
-    let worker_busy = runtime
-        .supervisor
-        .as_ref()
-        .is_some_and(|s| s.any_in_turn());
+    let worker_busy = runtime.supervisor.as_ref().is_some_and(|s| s.any_in_turn());
 
-    let busy = coordinator_busy
-        || worker_busy
-        || provisioning
-        || runtime.activity.has_in_flight();
+    let busy = coordinator_busy || worker_busy || provisioning || runtime.activity.has_in_flight();
 
     // 3. Latest real activity: user message / terminal input / agent turn.
     //    Intentionally does NOT use the raw event log seq (which ticks on
