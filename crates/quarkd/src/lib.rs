@@ -35,11 +35,13 @@ pub mod firstmate;
 pub mod fleet_check;
 pub mod forge;
 pub mod gates;
+pub mod guard;
 pub mod harness;
 pub mod home_format;
 pub mod host_sources;
 pub mod hosts;
 pub mod housekeeping;
+pub mod internal;
 pub mod memory;
 pub mod metrics;
 pub mod native;
@@ -57,6 +59,7 @@ pub mod project_sources;
 pub mod projector;
 pub mod provision;
 pub mod recovery;
+pub mod runtime;
 pub mod sandbox;
 pub mod secrets;
 pub mod sessions;
@@ -130,16 +133,23 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
     native_worktrees::use_home(&config.home);
     std::fs::create_dir_all(config.home.join("logs"))
         .with_context(|| format!("creating {}", config.home.display()))?;
+    let hosted = config.is_hosted();
+    let capabilities = config.capabilities();
+    let instance_id = config::load_or_create_instance_id(&config.home)
+        .with_context(|| format!("loading instance_id in {}", config.home.display()))?;
     let db_path = config.db_path();
     let store =
         Arc::new(Store::open(&db_path).with_context(|| format!("opening {}", db_path.display()))?);
-    // Account and Project credentials, kept in the Keychain. The one-for-
-    // every-host items earlier builds read move to their owners first.
-    let credentials = Arc::new(credentials::Credentials::new(
-        store.clone(),
-        Arc::new(crate::secrets::Keychain::default()),
-    ));
-    if cfg!(target_os = "macos") {
+    // Account and Project credentials, kept in the Keychain when enabled.
+    // When disabled (hosted or off macOS), use DisabledSecrets so `/usr/bin/security`
+    // is never invoked.
+    let secret_store: Arc<dyn crate::secrets::SecretStore> = if capabilities.keychain {
+        Arc::new(crate::secrets::Keychain::default())
+    } else {
+        Arc::new(crate::secrets::DisabledSecrets)
+    };
+    let credentials = Arc::new(credentials::Credentials::new(store.clone(), secret_store));
+    if capabilities.keychain && cfg!(target_os = "macos") {
         let projects: Vec<String> = store
             .list_projects()
             .map(|ps| ps.into_iter().map(|p| p.id).collect())
@@ -150,8 +160,10 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
     }
     // The library index comes back from each Project repo's `library/`.
     tokio::spawn(artifacts::reindex_all(store.clone()));
-    // Library pages load from their own loopback origin.
-    sandbox::start(store.clone()).await;
+    // Library pages load from their own loopback origin (disabled in hosted mode, Q10).
+    if capabilities.sandbox {
+        sandbox::start(store.clone()).await;
+    }
     let sessions = Sessions::detect(config.tmux.as_deref(), config.run_dir(), store.clone());
     let native_engine = engine == EngineKind::Native;
     // The engine opens its windows on the shared server, so it must be up
@@ -160,6 +172,10 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         if let Err(e) = sessions.ensure_server().await {
             tracing::warn!(error = %e, "terminal sessions unavailable");
         }
+    }
+    // Re-attach any workspace shell windows that survived a daemon restart (Q5).
+    if let Err(e) = sessions.adopt_shells().await {
+        tracing::debug!(error = %e, "workspace shells not adopted");
     }
     let events_path = config.events_path();
     let events = quark_eventlog::SqliteEventLog::open(&events_path)
@@ -514,23 +530,68 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         beads,
         coordinator: native_turns,
     };
+    let runtime = Arc::new(runtime::DaemonRuntime {
+        instance_id,
+        hosted,
+        capabilities,
+        github_connect_url: config.github_connect_url(),
+        activity: Arc::new(runtime::ActivityTracker::new()),
+        supervisor: native.as_ref().map(|n| n.supervisor.clone()),
+    });
     let decision_beads_task = api::spawn_decision_beads(state.clone());
     let task_issues_task = api::spawn_task_issues(state.clone());
     let memory_triage_task = api::spawn_memory_triage(state.clone());
-    let mut app = api::router(state);
+    let mut loopback_app =
+        api::router_with_runtime(state.clone(), runtime.clone(), &config.allow_origins);
     if let Some(n) = &native {
-        app = app.nest(native::WORKER_PREFIX, n.worker_router());
+        loopback_app = loopback_app.nest(native::WORKER_PREFIX, n.worker_router());
     }
     if let Some(routes) = coordinator_routes {
-        app = app.nest(coordinator_http::PREFIX, routes);
+        loopback_app = loopback_app.nest(coordinator_http::PREFIX, routes);
     }
+    loopback_app = loopback_app.nest(
+        internal::PREFIX,
+        internal::router(state.clone(), runtime.clone()),
+    );
+    let loopback_app = guard::apply_loopback_guard(loopback_app, config.allow_origins.clone());
     let listener = TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("binding {}", config.listen))?;
     tracing::info!(addr = %listener.local_addr()?, db = %db_path.display(), "quarkd listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+
+    if let Some(hosted_addr) = config.hosted_listen {
+        let hosted_api = api::router_with_runtime(state, runtime, &[]);
+        let hosted_app = guard::hosted_router(hosted_api, config.web_dir.clone());
+        let hosted_listener = TcpListener::bind(hosted_addr)
+            .await
+            .with_context(|| format!("binding hosted listener {hosted_addr}"))?;
+        tracing::info!(
+            addr = %hosted_listener.local_addr()?,
+            web_dir = ?config.web_dir,
+            "quarkd hosted listener ready"
+        );
+        let (tx, mut rx_loopback) = tokio::sync::watch::channel(false);
+        let mut rx_hosted = tx.subscribe();
+        let sig = tokio::spawn(async move {
+            shutdown_signal().await;
+            let _ = tx.send(true);
+        });
+        let (r1, r2) = tokio::join!(
+            axum::serve(listener, loopback_app).with_graceful_shutdown(async move {
+                let _ = rx_loopback.changed().await;
+            }),
+            axum::serve(hosted_listener, hosted_app).with_graceful_shutdown(async move {
+                let _ = rx_hosted.changed().await;
+            }),
+        );
+        sig.abort();
+        r1?;
+        r2?;
+    } else {
+        axum::serve(listener, loopback_app)
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
+    }
     projector_task.abort();
     outbox_task.abort();
     prompts_task.abort();

@@ -1,16 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { daemonUrl, setDaemonUrl } from "./api";
+import { api, daemonUrl, isHostedPage, setDaemonUrl } from "./api";
 import { RouteView } from "./routes";
-import { start, useStore } from "./store";
+import { resumeWorkspace, start, useCapabilities, useStore } from "./store";
 import { LeftList } from "./shell/LeftList";
 import { Dock, MOD } from "./shell/Dock";
+import { ShellDrawer, ShellToggle, toggleShellDrawer } from "./shell/ShellDrawer";
 import { goNextAttention, useAttention } from "./shell/NextAttention";
 import { parseRoute, useRoute } from "./nav";
 import { Palette } from "./Palette";
 import { checkFirstRun } from "./firstRun";
-import { api } from "./api";
 import { markInstallSeen, seenInstall, setUpdateStatus, updateBanner, useUpdateStatus } from "./appUpdate";
 import { UpdateBannerView } from "./screens/Updates";
+import { Button } from "./ui";
 
 
 export function App() {
@@ -21,6 +22,7 @@ export function App() {
   // The Agents tab (the project route, or a worker open in it) has the coordinator's own box; every other screen has the dock.
   const hasDock = route.name !== "project" && route.name !== "task";
   const health = useStore((s) => s.health);
+  const caps = useCapabilities();
   useEffect(() => { if (health) void checkFirstRun(); }, [health]);
   const latest = useRef({ queue });
   latest.current = { queue };
@@ -31,7 +33,10 @@ export function App() {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod || e.shiftKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === "p") { e.preventDefault(); e.stopPropagation(); setPalette((p) => !p); }
+      if (k === "`" || e.code === "Backquote") {
+        e.preventDefault(); e.stopPropagation();
+        toggleShellDrawer();
+      } else if (k === "p") { e.preventDefault(); e.stopPropagation(); setPalette((p) => !p); }
       else if (k === "k") {
         e.preventDefault(); e.stopPropagation(); setPalette(false);
         const box = dock.current ?? document.querySelector<HTMLElement>('[data-testid="dock"] input, [data-testid="coordinator-chat"] textarea');
@@ -50,12 +55,68 @@ export function App() {
     <div className="app">
       <LeftList mod={MOD} />
       <main className="main">
-        <UpdateBar />
-        <RouteView />
+        <AuthExpiredBar />
+        <WorkspaceAsleepBar />
+        {health && caps.updates && <UpdateBar />}
+        <div className="main-stage">
+          <ShellToggle />
+          <RouteView />
+        </div>
         {hasDock && <Dock ref={dock} mod={MOD} />}
+        <ShellDrawer />
       </main>
       <StatusBar />
       {palette && <Palette onClose={() => setPalette(false)} />}
+    </div>
+  );
+}
+
+function AuthExpiredBar() {
+  const authExpired = useStore((s) => s.authExpired);
+  if (!authExpired) return null;
+  return (
+    <div className="session-banner auth-expired" role="alert" data-testid="auth-expired-banner">
+      <span>You were signed out. Sign in again to reconnect.</span>
+      <span className="spacer" />
+      <Button
+        kind="primary"
+        data-testid="sign-in-again"
+        onClick={() => {
+          // Platform SSO triggers on page load; point to an explicit sign-in path if needed.
+          location.reload();
+        }}
+      >
+        Sign in again
+      </Button>
+    </div>
+  );
+}
+
+function WorkspaceAsleepBar() {
+  const asleep = useStore((s) => s.asleep);
+  const authExpired = useStore((s) => s.authExpired);
+  const [waking, setWaking] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!asleep || authExpired) return null;
+  const resume = async () => {
+    setWaking(true);
+    setErr(null);
+    try {
+      await resumeWorkspace();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWaking(false);
+    }
+  };
+  return (
+    <div className="session-banner workspace-asleep" role="status" data-testid="workspace-asleep-banner">
+      <span>Workspace asleep</span>
+      {err && <span className="bad ellipsis">{err}</span>}
+      <span className="spacer" />
+      <Button kind="primary" disabled={waking} onClick={() => void resume()} data-testid="resume-workspace">
+        {waking ? "Resuming…" : "Resume"}
+      </Button>
     </div>
   );
 }
@@ -77,6 +138,7 @@ function StatusBar() {
   const connected = useStore((s) => s.connected);
   const error = useStore((s) => s.error);
   const health = useStore((s) => s.health);
+  const hosted = isHostedPage() || !!health?.hosted;
   const [editing, setEditing] = useState(false);
   const [url, setUrl] = useState(daemonUrl());
 
@@ -89,7 +151,9 @@ function StatusBar() {
   return (
     <footer className="statusbar">
       <span className={connected ? "ok" : "bad"} data-testid="connection">● {connected ? "connected" : "disconnected"}</span>
-      {editing ? (
+      {hosted ? (
+        <span className="mono" data-testid="daemon-url">{daemonUrl()}</span>
+      ) : editing ? (
         <form className="daemon-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
           <input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Daemon URL"
             onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }} />

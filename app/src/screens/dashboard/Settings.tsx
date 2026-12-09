@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from "react";
 import { api, ApiError, CompactionSettings, NotAvailable, Project, ProjectCredentials, ProjectSettings, SourceVerification } from "../../api";
 import { href } from "../../nav";
-import { addProject, useStore } from "../../store";
+import { addProject, useCapabilities, useStore } from "../../store";
 import { errText } from "../../util";
 import { Unavailable } from "../../components/Unavailable";
 import { StandingApproval } from "../../components/StandingApproval";
@@ -30,6 +30,7 @@ const DELIVERY = {
 export function Settings({ project: pid }: { project: string }) {
   const project = useStore((s) => s.projects[pid]);
   const connected = useStore((s) => s.connected);
+  const caps = useCapabilities();
   const [settings, setSettings] = useState<ProjectSettings | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -73,12 +74,14 @@ export function Settings({ project: pid }: { project: string }) {
               A removed one is set aside in the workspace, never deleted; the repository itself is never touched.</p>
           </Section>
 
-          <Section title="GitHub token" testId="settings-github-token">
-            <GithubToken pid={pid} />
-            <p className="faint">Workers of this project on worker hosts clone, push and open PRs with it: a fine-grained token for
-              the project's repositories. It is kept in the Keychain and used by no other project. Workers on this Mac use its own
-              git and gh sign-in.</p>
-          </Section>
+          {caps.keychain && (
+            <Section title="GitHub token" testId="settings-github-token">
+              <GithubToken pid={pid} />
+              <p className="faint">Workers of this project on worker hosts clone, push and open PRs with it: a fine-grained token for
+                the project's repositories. It is kept in the Keychain and used by no other project. Workers on this Mac use its own
+                git and gh sign-in.</p>
+            </Section>
+          )}
 
           <Section title="Merging" testId="settings-merging">
             <StandingApproval project={project} />

@@ -147,6 +147,32 @@ fn check_plain(s: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Secret store used when local Keychain storage is disabled (hosted workspaces
+/// or non-macOS systems without a secret store). Never invokes `/usr/bin/security`
+/// and never logs secret values.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DisabledSecrets;
+
+#[async_trait]
+impl quark_supervisor::Secrets for DisabledSecrets {
+    async fn get(&self, service: &str) -> Result<String, String> {
+        Err(format!(
+            "local Keychain storage is disabled in this environment (requested {service})"
+        ))
+    }
+}
+
+#[async_trait]
+impl SecretStore for DisabledSecrets {
+    async fn set(&self, _service: &str, _secret: &str) -> Result<(), String> {
+        Err("local Keychain storage is disabled in this environment".into())
+    }
+
+    async fn delete(&self, _service: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// Secrets in memory, for tests.
 #[derive(Debug, Default)]
 pub struct MemorySecrets {
