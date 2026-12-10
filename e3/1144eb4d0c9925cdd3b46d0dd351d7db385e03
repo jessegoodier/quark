@@ -1,0 +1,22 @@
+app/e2e/openIn.spec.ts
+  h_cca6aa2712613d 1-101
+app/src/shell/OpenInEditor.tsx
+  h_cca6aa2712613d 1,3-10,14,17,93-140,183-207,213-215,228-236,242,247,269-272,280-281,284,289,295-296,306,309-310,312-318,321,323-324,327,330-351
+app/src/shell/ProjectHeader.tsx
+  h_cca6aa2712613d 65
+app/src/shell/projectHeader.test.ts
+  h_cca6aa2712613d 4-9,65-121
+app/src/shell/shell.css
+  h_cca6aa2712613d 281,293-295
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e31144eb4d0c9925cdd3b46d0dd351d7db385e03",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
