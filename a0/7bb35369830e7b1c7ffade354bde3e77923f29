@@ -1,0 +1,16 @@
+app/src-tauri/src/lib.rs
+  h_cca6aa2712613d 275,306-309,311-320,322
+app/src/shell/OpenInEditor.tsx
+  h_cca6aa2712613d 247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a07bb35369830e7b1c7ffade354bde3e77923f29",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
