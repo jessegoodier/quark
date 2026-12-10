@@ -244,7 +244,7 @@ export function OpenInEditor({ project }: { project: Pick<Project, "id" | "works
       if (!bridge) return;
       writeLastDesktopApp(id);
       setRemembered(id);
-      void bridge.openInApp(target.path, id).catch(() => {});
+      void bridge.openInApp(target.path, id).catch((e) => { console.error("open in", id, "failed:", e); });
     };
     const actions: MenuAction[] = DESKTOP_TARGETS.map((t) => {
       const installed = available.has(t.id);

@@ -272,6 +272,7 @@ fn available_desktop_apps() -> Vec<String> {
 fn open_workspace_in_app(path: String, app: String) -> Result<(), String> {
     let dir = std::path::Path::new(&path);
     if !dir.is_dir() {
+        eprintln!("open in {app} failed: folder does not exist: {path}");
         return Err(format!("project folder does not exist: {path}"));
     }
     #[cfg(target_os = "macos")]
@@ -302,13 +303,23 @@ fn open_workspace_in_app(path: String, app: String) -> Result<(), String> {
         }
         other => return Err(format!("unsupported desktop app: {other}")),
     };
-    let status = cmd
+    // Started from an Electron app's shell (an editor's terminal or agent), Quark can inherit
+    // ELECTRON_RUN_AS_NODE; VSCodium launched with it runs as plain Node and quits at once.
+    cmd.env_remove("ELECTRON_RUN_AS_NODE");
+    let result = cmd
         .status()
-        .map_err(|e| format!("could not launch {app}: {e}"))?;
-    if !status.success() {
-        return Err(format!("{app} exited with status {status}"));
+        .map_err(|e| format!("could not launch {app}: {e}"))
+        .and_then(|status| {
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("{app} exited with status {status}"))
+            }
+        });
+    if let Err(e) = &result {
+        eprintln!("open in {app} failed: {e}");
     }
-    Ok(())
+    result
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
