@@ -1,0 +1,194 @@
+.github/ISSUE_TEMPLATE/bug_report.yml
+  h_cca6aa2712613d 1-41
+.github/ISSUE_TEMPLATE/config.yml
+  h_cca6aa2712613d 1-5
+.github/ISSUE_TEMPLATE/feature_request.yml
+  h_cca6aa2712613d 1-20
+.github/PULL_REQUEST_TEMPLATE.md
+  h_cca6aa2712613d 1-15
+.github/workflows/dco.yml
+  h_cca6aa2712613d 1-18
+AGENTS.md
+  h_cca6aa2712613d 26-30
+CODE_OF_CONDUCT.md
+  h_cca6aa2712613d 1-84
+CONTRIBUTING.md
+  h_cca6aa2712613d 1-91
+Cargo.lock
+  h_cca6aa2712613d 100,1558,2164,2276,3160-3165
+DCO
+  h_cca6aa2712613d 1-34
+README.md
+  h_cca6aa2712613d 73-76
+SECURITY.md
+  h_cca6aa2712613d 1-27
+api/openapi.json
+  h_cca6aa2712613d 9401-9404,11765-11771
+app/CONTRACT.md
+  h_cca6aa2712613d 46-49
+app/GLOSSARY.md
+  h_cca6aa2712613d 29-30
+app/src-tauri/Cargo.lock
+  h_cca6aa2712613d 463-479,541-550,574,587,600-608,1305,1308,1330,1333-1334,1596-1611,2007-2020,2106-2111,2728-2736,2809-2813,2815,2821-2822,2834-2889,2911-2966,3041-3078,3137-3150,3190-3224,3231-3236,3303-3338,3463-3474,3546,3684-3689,3774,3853,4268-4277,4532-4537,4792-4800,5083-5091,5530-5549,5571-5576
+app/src-tauri/Cargo.toml
+  h_cca6aa2712613d 25-34
+app/src-tauri/src/lib.rs
+  h_cca6aa2712613d 23,320,324-331
+app/src-tauri/src/remote.rs
+  h_cca6aa2712613d 1-503
+app/src-tauri/tauri.conf.json
+  h_cca6aa2712613d 17
+app/src/App.tsx
+  h_cca6aa2712613d 3-4,12,131-132
+app/src/accounts.test.ts
+  h_cca6aa2712613d 76-77
+app/src/accounts.ts
+  h_cca6aa2712613d 81
+app/src/api.test.ts
+  h_cca6aa2712613d 129-131
+app/src/api/accounts.ts
+  h_cca6aa2712613d 53-54,95-96
+app/src/api/artifacts.ts
+  h_cca6aa2712613d 1,108
+app/src/api/client.ts
+  h_cca6aa2712613d 85-149,161-180,183
+app/src/api/remoteClient.test.ts
+  h_cca6aa2712613d 1-59
+app/src/api/sideChats.ts
+  h_cca6aa2712613d 1,64
+app/src/api/update.ts
+  h_cca6aa2712613d 4,48-53
+app/src/appUpdate.test.ts
+  h_cca6aa2712613d 14-18
+app/src/appUpdate.ts
+  h_cca6aa2712613d 18,20-26
+app/src/components/artifacts/ArtifactView.tsx
+  h_cca6aa2712613d 5,259
+app/src/components/diff/ImageDiff.tsx
+  h_cca6aa2712613d 8,58
+app/src/components/hosts/format.test.ts
+  h_cca6aa2712613d 2,30-37
+app/src/components/hosts/format.ts
+  h_cca6aa2712613d 36-40
+app/src/downloads.ts
+  h_cca6aa2712613d 1,42
+app/src/main.tsx
+  h_cca6aa2712613d 9,12
+app/src/remote.ts
+  h_cca6aa2712613d 1-77
+app/src/screens/Accounts.tsx
+  h_cca6aa2712613d 9,84-86,269-270,274-276,407-409,418-421,434-437,439-442,452-454,457,474-490
+app/src/screens/Hosts.tsx
+  h_cca6aa2712613d 4,10,80
+app/src/screens/Updates.tsx
+  h_cca6aa2712613d 6,115
+app/src/shell/RemotePanel.tsx
+  h_cca6aa2712613d 1-113
+app/src/shell/StatusBar.tsx
+  h_cca6aa2712613d 1-129
+app/src/shell/statusBar.test.ts
+  h_cca6aa2712613d 1-29
+app/src/store.test.ts
+  h_cca6aa2712613d 176-180,242,264,278,288,298,323
+app/src/store.ts
+  h_cca6aa2712613d 6,762-773
+app/src/styles.css
+  h_cca6aa2712613d 200-202,252-254,256,259-261,398-403
+app/src/ui/Icon.tsx
+  h_cca6aa2712613d 3-4,6,45,55-56
+app/src/ui/ImagePreview.tsx
+  h_cca6aa2712613d 6,124
+app/src/ui/catalogue.tsx
+  h_cca6aa2712613d 191
+crates/quark-control/Cargo.toml
+  h_cca6aa2712613d 19
+crates/quark-control/migrations/002_github.sql
+  h_cca6aa2712613d 1-7
+crates/quark-control/src/api.rs
+  h_cca6aa2712613d 17,51-55,775-913
+crates/quark-control/src/db.rs
+  h_cca6aa2712613d 14-17,228-286
+crates/quark-control/src/github.rs
+  h_cca6aa2712613d 1-336
+crates/quark-control/src/lib.rs
+  h_cca6aa2712613d 11,39-41
+crates/quark-control/src/main.rs
+  h_cca6aa2712613d 13,43-48,249-260,267
+crates/quark-control/tests/api.rs
+  h_cca6aa2712613d 20,51-79,93,655,673-804
+crates/quark-dispatch/src/pools.rs
+  h_cca6aa2712613d 38-43,103-116,216-217,221-244
+crates/quark-harness/src/prepare.rs
+  h_cca6aa2712613d 94-99,101-103,117-120,489-512
+crates/quark-systems/src/account.rs
+  h_cca6aa2712613d 92-96,301-305
+crates/quarkd/src/account_change.rs
+  h_cca6aa2712613d 352
+crates/quarkd/src/accounts.rs
+  h_cca6aa2712613d 49,290-292,311,316-321,438-460,463-473,510,535-537,581-641,944-953,958-959,1032-1035,1073-1074,1180-1185,1268-1276,1281-1294
+crates/quarkd/src/credentials.rs
+  h_cca6aa2712613d 40-57,178-190,192-193,252-260,290-302
+crates/quarkd/src/dispatch_test.rs
+  h_cca6aa2712613d 510
+crates/quarkd/src/engine.rs
+  h_cca6aa2712613d 811-812
+crates/quarkd/src/engine/native_dispatch_engine.rs
+  h_cca6aa2712613d 66-67
+crates/quarkd/src/lib.rs
+  h_cca6aa2712613d 330-341,618-621
+crates/quarkd/src/remote_core.rs
+  h_cca6aa2712613d 38-41,529-684
+crates/quarkd/src/store.rs
+  h_cca6aa2712613d 46
+crates/quarkd/src/store/accounts.rs
+  h_cca6aa2712613d 49-50,57-61
+crates/quarkd/src/transcripts.rs
+  h_cca6aa2712613d 261-265
+crates/quarkd/src/worker_hosts.rs
+  h_cca6aa2712613d 466-467,470-474
+crates/quarkd/tests/accounts.rs
+  h_cca6aa2712613d 1347-1452
+deploy/aws/scripts/down.sh
+  h_cca6aa2712613d 132
+deploy/aws/scripts/up.sh
+  h_cca6aa2712613d 168,172-189
+deploy/aws/stacks/control.yaml
+  h_cca6aa2712613d 136-139,142-149,152-174,300-306,332,376-377,439-441
+deploy/aws/stacks/dataplane.yaml
+  h_cca6aa2712613d 41-44,302-311,348-371,422-446,453-474,491-493,642-643
+docs/README.md
+  h_cca6aa2712613d 44
+docs/design-system/README.md
+  h_cca6aa2712613d 64
+docs/design-system/VENDORED.md
+  h_cca6aa2712613d 7
+docs/design-system/components/Icon/README.md
+  h_cca6aa2712613d 9-10
+docs/design-system/components/bundle.js
+  h_cca6aa2712613d 595-597
+docs/design-system/components/index.d.ts
+  h_cca6aa2712613d 309
+docs/development/README.md
+  h_cca6aa2712613d 68
+docs/engine/remote-aws.md
+  h_cca6aa2712613d 32,63,74,94-95,138
+docs/engine/remote-control-plane.md
+  h_cca6aa2712613d 21,55-57
+docs/engine/remote-core.md
+  h_cca6aa2712613d 48-53
+docs/engine/remote-github.md
+  h_cca6aa2712613d 1-32
+scripts/dco-check.sh
+  h_cca6aa2712613d 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "88bfa0d1f3e095bd19647d2b6d1f25c79049ece6",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
