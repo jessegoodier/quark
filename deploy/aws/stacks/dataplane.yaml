@@ -63,6 +63,18 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: Hibernation needs an encrypted root volume larger than RAM (AWS-6 spike).
+  LaunchTag1:
+    Type: String
+    Default: ""
+    AllowedPattern: "([A-Za-z][A-Za-z0-9 _.:/+@-]*=[A-Za-z0-9 _.:/+@-]*)?"
+    Description: >-
+      Key=Value tag the core and every node carry from launch, for an
+      organization's policies that require tags on RunInstances.
+  LaunchTag2:
+    Type: String
+    Default: ""
+    AllowedPattern: "([A-Za-z][A-Za-z0-9 _.:/+@-]*=[A-Za-z0-9 _.:/+@-]*)?"
+    Description: A second such tag.
   NodeCount:
     Type: Number
     Default: 1
@@ -72,6 +84,8 @@ Parameters:
 
 Conditions:
   HasNodeAmi: !Not [!Equals [!Ref NodeAmi, ""]]
+  HasLaunchTag1: !Not [!Equals [!Ref LaunchTag1, ""]]
+  HasLaunchTag2: !Not [!Equals [!Ref LaunchTag2, ""]]
 
 Resources:
   Key:
@@ -154,7 +168,7 @@ Resources:
           FromPort: 8444
           ToPort: 8444
           SourceSecurityGroupId: !Ref NodeSg
-          Description: this data plane's nodes dialling in
+          Description: nodes of this data plane dialling in
       SecurityGroupEgress:
         - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: "AWS APIs, control plane, forges" }
         - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: package mirrors }
@@ -339,6 +353,27 @@ Resources:
               - { Key: Name, Value: !Sub "${Name}-${Slug}-core" }
               - { Key: "quark:data-plane", Value: !Ref DataPlaneId }
               - { Key: "quark:role", Value: core }
+              - !If
+                - HasLaunchTag1
+                - { Key: !Select [0, !Split ["=", !Ref LaunchTag1]], Value: !Select [1, !Split ["=", !Ref LaunchTag1]] }
+                - !Ref AWS::NoValue
+              - !If
+                - HasLaunchTag2
+                - { Key: !Select [0, !Split ["=", !Ref LaunchTag2]], Value: !Select [1, !Split ["=", !Ref LaunchTag2]] }
+                - !Ref AWS::NoValue
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub "${Name}-${Slug}-core" }
+              - { Key: "quark:data-plane", Value: !Ref DataPlaneId }
+              - { Key: "quark:role", Value: core }
+              - !If
+                - HasLaunchTag1
+                - { Key: !Select [0, !Split ["=", !Ref LaunchTag1]], Value: !Select [1, !Split ["=", !Ref LaunchTag1]] }
+                - !Ref AWS::NoValue
+              - !If
+                - HasLaunchTag2
+                - { Key: !Select [0, !Split ["=", !Ref LaunchTag2]], Value: !Select [1, !Split ["=", !Ref LaunchTag2]] }
+                - !Ref AWS::NoValue
         UserData:
           Fn::Base64: !Sub
             - |
@@ -349,9 +384,10 @@ Resources:
               dnf install -y -q git tmux jq
               install -d -m 0755 /opt/quark/bin
               aws s3 cp --only-show-errors "s3://${Artifacts}/${QuarkBundle}" /tmp/quark.tar.gz
-              tar -C /opt/quark/bin -xzf /tmp/quark.tar.gz
+              tar -C /opt/quark/bin --no-same-owner -xzf /tmp/quark.tar.gz
               aws s3 cp --only-show-errors "s3://${Artifacts}/${LitestreamBundle}" /tmp/litestream.tar.gz
-              tar -C /opt/quark/bin -xzf /tmp/litestream.tar.gz litestream
+              tar -C /opt/quark/bin --no-same-owner -xzf /tmp/litestream.tar.gz litestream
+              chmod 0755 /opt/quark/bin/*
               id quark >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/quark quark
               install -d -o quark -g quark -m 0700 /var/lib/quark/home
 
@@ -367,6 +403,9 @@ Resources:
                 sudo -u quark /opt/quark/bin/litestream restore -config /etc/litestream.yml \
                   -if-db-not-exists -if-replica-exists "/var/lib/quark/home/$db"
               done
+              # The core's registration, epoch and outstanding node nonces
+              # live in home/remote; a replaced core needs them back.
+              sudo -u quark aws s3 sync --only-show-errors "s3://${State}/remote/" /var/lib/quark/home/remote/
 
               # Nodes find this core by name, wherever the ASG put it.
               tok=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
@@ -378,7 +417,14 @@ Resources:
               cat > /var/lib/quark/home/backends.yaml <<EOF
               ec2:
                 launch_template: ${Name}-${Slug}-node
+                hibernate: ${NodeHibernate}
               EOF
+              # Tags the organization requires at launch go on nodes too.
+              tags=""
+              for t in "${LaunchTag1}" "${LaunchTag2}"; do
+                if [ -n "$t" ]; then tags="$tags    \"${!t%%=*}\": \"${!t#*=}\"\n"; fi
+              done
+              if [ -n "$tags" ]; then printf '  tags:\n%b' "$tags" >> /var/lib/quark/home/backends.yaml; fi
               {
                 echo "hosts:"
                 for i in $(seq 1 ${NodeCount}); do
@@ -398,6 +444,25 @@ Resources:
               [Install]
               WantedBy=multi-user.target
               EOF
+              # Copy home/remote to S3 whenever it changes.
+              cat > /etc/systemd/system/quark-remote-sync.service <<EOF
+              [Unit]
+              Description=Copy the core's remote state to S3
+              [Service]
+              Type=oneshot
+              User=quark
+              Environment=AWS_REGION=${AWS::Region}
+              ExecStart=/usr/bin/aws s3 sync --only-show-errors --delete /var/lib/quark/home/remote/ s3://${State}/remote/
+              EOF
+              cat > /etc/systemd/system/quark-remote-sync.path <<EOF
+              [Unit]
+              Description=Watch the core's remote state
+              [Path]
+              PathChanged=/var/lib/quark/home/remote
+              [Install]
+              WantedBy=multi-user.target
+              EOF
+              install -d -o quark -g quark -m 0700 /var/lib/quark/home/remote
               cat > /etc/systemd/system/quarkd.service <<EOF
               [Unit]
               Description=quarkd, core of ${DataPlaneId}
@@ -423,7 +488,7 @@ Resources:
               WantedBy=multi-user.target
               EOF
               systemctl daemon-reload
-              systemctl enable --now litestream.service quarkd.service
+              systemctl enable --now litestream.service quark-remote-sync.path quarkd.service
             - Artifacts: { "Fn::ImportValue": !Sub "${Name}-artifacts" }
               ZoneId: { "Fn::ImportValue": !Sub "${Name}-zone" }
               ZoneName: { "Fn::ImportValue": !Sub "${Name}-zone-name" }

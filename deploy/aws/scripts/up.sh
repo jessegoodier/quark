@@ -12,6 +12,8 @@
 #   QUARK_ADMIN_GITHUB_LOGIN  the first admin's GitHub login (required)
 #   QUARK_ORG                 the org's name, default the login
 #   QUARK_LISTENER_PRIORITY   the data plane's ALB rule priority, default 10
+#   QUARK_NODE_AMI            the node image (node-image sets it)
+#   QUARK_NODE_HIBERNATE      true to hibernate sleeping nodes (AWS-6 spike)
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -26,21 +28,29 @@ control_image() {
   repo="$(output "$NAME-control" Repository)"
   tag="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
   say "building quark-control $tag"
-  docker build --platform linux/arm64 -f "$AWS_DIR/control/Dockerfile" -t "$repo:$tag" "$ROOT" >&2
   aws ecr get-login-password | docker login --username AWS --password-stdin "${repo%%/*}" >&2
-  docker push "$repo:$tag" >&2
+  docker buildx build --platform linux/arm64 --provenance=false -f "$AWS_DIR/control/Dockerfile" \
+    -t "$repo:$tag" --push "$ROOT" >&2
   printf '%s' "$tag"
+}
+
+cloudfront_prefix_list() {
+  aws ec2 describe-managed-prefix-lists \
+    --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
+    --query 'PrefixLists[0].PrefixListId' --output text
 }
 
 control() {
   say "control stack $NAME-control (no tasks yet)"
+  local pl
+  pl="$(cloudfront_prefix_list)"
   local running=0 tag=latest
   if stack_exists "$NAME-control"; then
     running="$(aws ecs describe-services --cluster "$NAME" --services control \
       --query 'services[0].desiredCount' --output text 2>/dev/null || echo 0)"
     [ "$running" = "None" ] && running=0
   fi
-  deploy "$NAME-control" "$STACKS/control.yaml" "Name=$NAME" "DesiredCount=$running"
+  deploy "$NAME-control" "$STACKS/control.yaml" "Name=$NAME" "CloudFrontPrefixList=$pl" "DesiredCount=$running"
   tag="$(control_image)"
 
   # The signing key, made once and kept in Secrets Manager.
@@ -49,12 +59,16 @@ control() {
   if ! aws secretsmanager get-secret-value --secret-id "$secret" --query SecretString \
     --output text | grep -q '\.'; then
     say "making the control plane's signing key"
-    docker run --rm --platform linux/arm64 --entrypoint /usr/local/bin/quark-control \
-      "$(output "$NAME-control" Repository):$tag" keygen | put_secret "$secret"
+    local key
+    key="$(docker run --rm --platform linux/arm64 --entrypoint /usr/local/bin/quark-control \
+      "$(output "$NAME-control" Repository):$tag" keygen)"
+    [ -n "$key" ] || die "quark-control keygen printed nothing"
+    printf '%s' "$key" | put_secret "$secret"
+    unset key
   fi
 
   say "starting quark-control $tag"
-  deploy "$NAME-control" "$STACKS/control.yaml" "Name=$NAME" "DesiredCount=1" "ImageTag=$tag"
+  deploy "$NAME-control" "$STACKS/control.yaml" "Name=$NAME" "CloudFrontPrefixList=$pl" "DesiredCount=1" "ImageTag=$tag"
   say "control plane: $(output "$NAME-control" ControlUrl)"
 }
 
@@ -68,7 +82,10 @@ artifacts() {
     -w /src rust:1-bookworm \
     cargo build --release --locked -p quarkd -p quark-relay --target-dir /src/target/aws-linux-arm64 >&2
   cp "$ROOT/target/aws-linux-arm64/release/quarkd" "$ROOT/target/aws-linux-arm64/release/quark-relay" "$dir/"
-  tar -C "$dir" -czf "$dir/quark.tar.gz" quarkd quark-relay
+  # Cargo in Docker on macOS can leave the binaries 0600; ship them 0755,
+  # owned by root, without macOS extended attributes.
+  chmod 0755 "$dir/quarkd" "$dir/quark-relay"
+  COPYFILE_DISABLE=1 tar -C "$dir" --uid 0 --gid 0 --no-xattrs -czf "$dir/quark.tar.gz" quarkd quark-relay
   aws s3 cp --only-show-errors "$dir/quark.tar.gz" "s3://$bucket/quark/quark-$tag-linux-arm64.tar.gz"
   aws s3 cp --only-show-errors "$dir/quark-relay" "s3://$bucket/quark/quark-relay-$tag-linux-arm64"
 
@@ -137,10 +154,13 @@ dataplane() {
   fi
   local prio="${QUARK_LISTENER_PRIORITY:-10}"
   local params=("Name=$NAME" "DataPlaneId=$dp" "Slug=$slug" "ListenerPriority=$prio" "QuarkBundle=$bundle")
+  while IFS= read -r p; do params+=("$p"); done < <(launch_tag_params)
   if [ -n "${QUARK_NODE_AMI:-}" ]; then params+=("NodeAmi=$QUARK_NODE_AMI"); fi
-  say "data plane stack $stack (core stopped)"
-  deploy "$stack" "$STACKS/dataplane.yaml" "${params[@]}" "CoreRunning=0"
+  if [ -n "${QUARK_NODE_HIBERNATE:-}" ]; then params+=("NodeHibernate=$QUARK_NODE_HIBERNATE"); fi
   if [ -n "$code" ]; then
+    # A new data plane: its core may start only once its code is in place.
+    say "data plane stack $stack (core stopped)"
+    deploy "$stack" "$STACKS/dataplane.yaml" "${params[@]}" "CoreRunning=0"
     printf '%s' "$code" | put_secret "quark/$dp/core/registration-code" "$(output "$stack" KeyArn)"
   fi
   say "starting the core"

@@ -53,6 +53,9 @@ pub struct Config {
     /// Instance family a [`MachineSpec::cpus`] picks a size in, such as
     /// `m7g`; with `None` the template's type is used.
     pub family: Option<String>,
+    /// Extra tags on every instance and volume, such as the ones an
+    /// organization's policies require at launch.
+    pub tags: std::collections::BTreeMap<String, String>,
 }
 
 /// What the core checks a knocking instance against.
@@ -95,6 +98,9 @@ impl Ec2 {
             "--output".into(),
             "json".into(),
         ]);
+        if stdin.is_some() {
+            argv = crate::aws_stdin_via_file(argv);
+        }
         let mut cmd = Cmd::new(argv).timeout(CALL_TIMEOUT);
         cmd.stdin = stdin;
         self.exec.run(&cmd).await
@@ -153,10 +159,15 @@ impl Ec2 {
     }
 
     /// The user data a node boots with: whom to dial, and a fresh nonce.
+    /// The user data a node reads: plain text. `run-instances` takes it
+    /// as is (the CLI base64-encodes it), while `modify-instance-attribute`
+    /// takes a blob, which the CLI wants base64-encoded in its JSON input.
     async fn user_data(&self, name: &str) -> Result<String> {
         let nonce = self.enrol.nonce(name).await?;
-        let text = format!("#quark-node\nCORE={}\nNONCE={nonce}\n", self.config.core);
-        Ok(base64::engine::general_purpose::STANDARD.encode(text))
+        Ok(format!(
+            "#quark-node\nCORE={}\nNONCE={nonce}\n",
+            self.config.core
+        ))
     }
 
     fn instance_type(&self, cpus: Option<u32>) -> Option<String> {
@@ -213,14 +224,22 @@ impl Backend for Ec2 {
             json!({"Key": "Name", "Value": spec.name}),
             json!({"Key": DATA_PLANE_TAG, "Value": self.config.data_plane}),
         ];
+        for (k, v) in &self.config.tags {
+            if k == "Name" || k.starts_with("quark:") {
+                continue;
+            }
+            tags.push(json!({"Key": k, "Value": v}));
+        }
         for (k, v) in &spec.labels {
             check_label(k)?;
             tags.push(json!({"Key": format!("{LABEL_PREFIX}{k}"), "Value": v}));
         }
+        // $Latest: CloudFormation adds a version on every template change
+        // and leaves the default at the first.
         let lt = if self.config.launch_template.starts_with("lt-") {
-            json!({"LaunchTemplateId": self.config.launch_template, "Version": "$Default"})
+            json!({"LaunchTemplateId": self.config.launch_template, "Version": "$Latest"})
         } else {
-            json!({"LaunchTemplateName": self.config.launch_template, "Version": "$Default"})
+            json!({"LaunchTemplateName": self.config.launch_template, "Version": "$Latest"})
         };
         let mut input = json!({
             "LaunchTemplate": lt,
@@ -295,7 +314,8 @@ impl Backend for Ec2 {
                 // fresh nonce, since the last one was spent.
                 let input = json!({
                     "InstanceId": i.id,
-                    "UserData": {"Value": self.user_data(name).await?},
+                    "UserData": {"Value": base64::engine::general_purpose::STANDARD
+                        .encode(self.user_data(name).await?)},
                 });
                 self.call_with("modify-instance-attribute", &input).await?;
                 self.cli(&["ec2", "start-instances", "--instance-ids", &i.id], None)
@@ -521,6 +541,11 @@ mod tests {
                 core: "core.quark.internal:8444".into(),
                 hibernate: false,
                 family: Some("m7g".into()),
+                tags: [
+                    ("Service".into(), "quark".into()),
+                    ("quark:x".into(), "no".into()),
+                ]
+                .into(),
             },
         );
         (e, fake, nonces)
@@ -578,9 +603,9 @@ mod tests {
         let input: Value = serde_json::from_slice(run.stdin.as_ref().unwrap()).unwrap();
         assert_eq!(input["InstanceType"], "m7g.xlarge");
         assert_eq!(input["LaunchTemplate"]["LaunchTemplateName"], "quark-node");
-        let ud = base64::engine::general_purpose::STANDARD
-            .decode(input["UserData"].as_str().unwrap())
-            .unwrap();
+        // Plain text: the CLI encodes it once (sent encoded, a node would
+        // read base64 back from the metadata service).
+        let ud = input["UserData"].as_str().unwrap().as_bytes().to_vec();
         assert_eq!(
             String::from_utf8(ud).unwrap(),
             "#quark-node\nCORE=core.quark.internal:8444\nNONCE=secret-nonce\n"
@@ -588,6 +613,13 @@ mod tests {
         let tags = input["TagSpecifications"][0]["Tags"].to_string();
         assert!(tags.contains(r#""Key":"quark:data-plane","Value":"dp1""#));
         assert!(tags.contains(r#""Key":"quark:label:quark-host","Value":"h1""#));
+        assert!(tags.contains(r#""Key":"Service","Value":"quark""#));
+        assert!(
+            !tags.contains("quark:x"),
+            "extra tags can't use quark's own keys"
+        );
+        let volume = input["TagSpecifications"][1]["Tags"].to_string();
+        assert!(volume.contains(r#""Key":"Service","Value":"quark""#));
     }
 
     #[tokio::test]
@@ -628,6 +660,21 @@ mod tests {
             .position(|l| l.contains("start-instances"))
             .unwrap();
         assert!(modify < start);
+        let modify = fake
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| c.argv.contains(&"modify-instance-attribute".to_string()))
+            .cloned()
+            .unwrap();
+        let input: Value = serde_json::from_slice(modify.stdin.as_ref().unwrap()).unwrap();
+        let ud = base64::engine::general_purpose::STANDARD
+            .decode(input["UserData"]["Value"].as_str().unwrap())
+            .unwrap();
+        assert!(String::from_utf8(ud)
+            .unwrap()
+            .starts_with("#quark-node\nCORE="));
     }
 
     #[tokio::test]
