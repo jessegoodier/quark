@@ -38,6 +38,10 @@ Parameters:
   CoreInstanceType:
     Type: String
     Default: t4g.medium
+  CoreDataSize:
+    Type: Number
+    Default: 20
+    Description: GiB of the core's data volume (/var/lib/quark), kept when the core is replaced.
   CoreAmi:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
@@ -295,6 +299,16 @@ Resources:
                       - !Sub
                         - "core-${Slug}.${ZoneName}"
                         - ZoneName: { "Fn::ImportValue": !Sub "${Name}-zone-name" }
+              - Sid: OwnDataVolume
+                Effect: Allow
+                Action: ec2:AttachVolume
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/${CoreData}"
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+              - Sid: SeeDataVolume
+                Effect: Allow
+                Action: ec2:DescribeVolumes
+                Resource: "*"
   CoreProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -330,6 +344,30 @@ Resources:
               DeleteOnTermination: true
 
   # ---- the core ---------------------------------------------------------
+
+  # The core's disk: workspaces, coordinator conversations, Beads, the Project
+  # repos and worktrees. It outlives any one core, so a replaced core picks up
+  # where the last left off; Litestream still copies the databases to S3. A
+  # volume lives in one zone, so the core does too.
+  CoreData:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Size: !Ref CoreDataSize
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - { Key: Name, Value: !Sub "${Name}-${Slug}-core-data" }
+        - { Key: "quark:data-plane", Value: !Ref DataPlaneId }
+        - { Key: "quark:role", Value: core-data }
+        - !If
+          - HasLaunchTag1
+          - { Key: !Select [0, !Split ["=", !Ref LaunchTag1]], Value: !Select [1, !Split ["=", !Ref LaunchTag1]] }
+          - !Ref AWS::NoValue
+        - !If
+          - HasLaunchTag2
+          - { Key: !Select [0, !Split ["=", !Ref LaunchTag2]], Value: !Select [1, !Split ["=", !Ref LaunchTag2]] }
+          - !Ref AWS::NoValue
 
   CoreTemplate:
     Type: AWS::EC2::LaunchTemplate
@@ -381,14 +419,59 @@ Resources:
               # The core of ${DataPlaneId}: quarkd --role core, with Litestream
               # keeping its SQLite databases in s3://${State}/litestream.
               set -euo pipefail
-              dnf install -y -q git tmux jq
+              dnf install -y -q git tmux jq tar gzip nodejs npm
+              # Coordinators run here: the same harness CLIs and gh as the nodes.
+              cat > /etc/yum.repos.d/gh-cli.repo <<'REPO'
+              [gh-cli]
+              name=GitHub CLI
+              baseurl=https://cli.github.com/packages/rpm
+              enabled=1
+              gpgcheck=1
+              gpgkey=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+              REPO
+              dnf install -y -q gh || echo "gh not installed"
+              npm install -g --silent @anthropic-ai/claude-code || echo "Claude Code not installed"
+              npm install -g --silent @openai/codex || echo "Codex not installed"
+              # Beads and Dolt keep each Project's issues and memory; pinned, checked releases.
+              # A failed tool install leaves Setup to say so; quarkd still starts.
+              fetch() { curl -fsSL -o "$2" "$1" && echo "$3  $2" | sha256sum -c --quiet -; }
+              if fetch https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_arm64.tar.gz \
+                /tmp/beads.tar.gz f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5; then
+                tar -C /usr/local/bin --no-same-owner -xzf /tmp/beads.tar.gz bd && chmod 0755 /usr/local/bin/bd
+              else echo "Beads not installed"; fi
+              if fetch https://github.com/dolthub/dolt/releases/download/v2.7.2/dolt-linux-arm64.tar.gz \
+                /tmp/dolt.tar.gz 5498898fdb4b93ce69deb9e32fb9e0fbaceb734657e6013afc0e914ae9c10afe; then
+                tar -C /usr/local/bin --no-same-owner --strip-components=2 -xzf /tmp/dolt.tar.gz dolt-linux-arm64/bin/dolt \
+                  && chmod 0755 /usr/local/bin/dolt
+              else echo "Dolt not installed"; fi
               install -d -m 0755 /opt/quark/bin
               aws s3 cp --only-show-errors "s3://${Artifacts}/${QuarkBundle}" /tmp/quark.tar.gz
               tar -C /opt/quark/bin --no-same-owner -xzf /tmp/quark.tar.gz
               aws s3 cp --only-show-errors "s3://${Artifacts}/${LitestreamBundle}" /tmp/litestream.tar.gz
               tar -C /opt/quark/bin --no-same-owner -xzf /tmp/litestream.tar.gz litestream
               chmod 0755 /opt/quark/bin/*
-              id quark >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/quark quark
+              # The data volume: attach it (the last core may still be letting
+              # go), make a file system only on a blank one, mount it as the
+              # quark user's home.
+              tok=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+              me=$(curl -fsS -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/instance-id)
+              for _ in $(seq 1 60); do
+                aws ec2 attach-volume --volume-id "${CoreData}" --instance-id "$me" --device /dev/sdf >/dev/null 2>&1 && break
+                [ "$(aws ec2 describe-volumes --volume-ids "${CoreData}" --query 'Volumes[0].Attachments[0].InstanceId' --output text)" = "$me" ] && break
+                sleep 10
+              done
+              vol="${CoreData}"
+              dev=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${!vol//-/}
+              for _ in $(seq 1 60); do [ -e "$dev" ] && break; sleep 5; done
+              [ -e "$dev" ] || { echo "the data volume did not attach"; exit 1; }
+              blkid "$dev" >/dev/null || mkfs.xfs -q "$dev"
+              install -d -m 0755 /var/lib/quark
+              grep -q " /var/lib/quark " /etc/fstab || echo "$dev /var/lib/quark xfs defaults,nofail 0 2" >> /etc/fstab
+              mountpoint -q /var/lib/quark || mount /var/lib/quark
+              id quark >/dev/null 2>&1 || useradd --system --home-dir /var/lib/quark quark
+              # A new core may number the quark user differently.
+              [ "$(stat -c %U /var/lib/quark)" = quark ] || chown -R quark:quark /var/lib/quark
+              [ -e /var/lib/quark/.bashrc ] || sudo -u quark cp /etc/skel/.bash* /var/lib/quark/
               install -d -o quark -g quark -m 0700 /var/lib/quark/home
 
               # Restore the last state before quarkd opens it.
@@ -405,7 +488,9 @@ Resources:
               done
               # The core's registration, epoch and outstanding node nonces
               # live in home/remote; a replaced core needs them back.
-              sudo -u quark aws s3 sync --only-show-errors "s3://${State}/remote/" /var/lib/quark/home/remote/
+              # The volume normally has them; S3 is for a new volume.
+              [ -e /var/lib/quark/home/remote/registered.json ] || \
+                sudo -u quark aws s3 sync --only-show-errors "s3://${State}/remote/" /var/lib/quark/home/remote/
 
               # Nodes find this core by name, wherever the ASG put it.
               tok=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
@@ -554,7 +639,8 @@ Resources:
       MinSize: "0"
       MaxSize: "1"
       DesiredCapacity: !Ref CoreRunning
-      VPCZoneIdentifier: !Split [",", { "Fn::ImportValue": !Sub "${Name}-private-subnets" }]
+      # The data volume's zone (network.yaml's PrivateA).
+      VPCZoneIdentifier: [{ "Fn::ImportValue": !Sub "${Name}-private-a" }]
       LaunchTemplate:
         LaunchTemplateId: !Ref CoreTemplate
         Version: !GetAtt CoreTemplate.LatestVersionNumber

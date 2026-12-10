@@ -327,15 +327,18 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
     let quota_readers = accounts::LocalReaders {
         readers: native_dispatch::account_readings(&config),
     };
-    let accounts = Arc::new(
-        accounts::Accounts::new(
-            store.clone(),
-            harnesses.clone(),
-            Arc::new(quota_readers),
-            engine.account_envs(),
-        )
-        .with_credentials(credentials.clone()),
-    );
+    let accounts = accounts::Accounts::new(
+        store.clone(),
+        harnesses.clone(),
+        Arc::new(quota_readers),
+        engine.account_envs(),
+    )
+    .with_credentials(credentials.clone());
+    let accounts = Arc::new(if config.remote.is_some() {
+        accounts.on_core()
+    } else {
+        accounts
+    });
     let quota_task = tokio::spawn(accounts.clone().run(config.quota_refresh_interval));
     let removals_task = tokio::spawn(
         accounts
@@ -612,6 +615,10 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
             core.info.clone(),
         );
         remote_tasks.push(core.clone().spawn_heartbeats());
+        remote_tasks.push(
+            core.clone()
+                .spawn_github(Arc::new(secrets::default_store())),
+        );
         remote_tasks.push(tokio::spawn(async move {
             if let Err(e) =
                 remote_core::serve_public(r.public_listen, public, shutdown_signal()).await

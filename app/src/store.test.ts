@@ -173,6 +173,11 @@ describe("beads", () => {
   });
 });
 
+/** The event socket opens once its URL resolves (a data plane token when remote), a few microtasks after start(). */
+async function socketOpened() {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+}
+
 describe("capabilities, session pause, wake, and instance_id", () => {
   class FakeWebSocket {
     static instances: FakeWebSocket[] = [];
@@ -234,6 +239,7 @@ describe("capabilities, session pause, wake, and instance_id", () => {
     });
 
     await start();
+    await socketOpened();
     expect(FakeWebSocket.instances).toHaveLength(1);
     const sock = FakeWebSocket.instances[0];
     sock.emitOpen();
@@ -255,8 +261,7 @@ describe("capabilities, session pause, wake, and instance_id", () => {
     let wakeSeen = false;
     stubDaemon((path, init) => {
       if (path === "/v1/health") {
-        const hdrs = init?.headers as Record<string, string> | undefined;
-        if (hdrs?.[WAKE_HEADER] === "1") {
+        if (new Headers(init?.headers).get(WAKE_HEADER) === "1") {
           wakeSeen = true;
           asleep = false;
         }
@@ -270,6 +275,7 @@ describe("capabilities, session pause, wake, and instance_id", () => {
     });
 
     await start();
+    await socketOpened();
     const sock1 = FakeWebSocket.instances[0];
     sock1.emitOpen();
     handleEvent(ev(12, "project.updated", { id: "p1", name: "Proj 1", created_at: "t", updated_at: "t" }));
@@ -279,8 +285,7 @@ describe("capabilities, session pause, wake, and instance_id", () => {
     asleep = true;
     sock1.emitClose();
     await vi.runAllTicks();
-    await Promise.resolve();
-    await Promise.resolve();
+    await socketOpened();
 
     expect(getState().asleep).toBe(true);
     expect(getState().connected).toBe(false);
@@ -290,6 +295,7 @@ describe("capabilities, session pause, wake, and instance_id", () => {
 
     // Resuming sends X-Quark-Wake: 1 and reconnects from lastSeq (12).
     await resumeWorkspace();
+    await socketOpened();
     expect(wakeSeen).toBe(true);
     expect(getState().asleep).toBe(false);
     expect(FakeWebSocket.instances).toHaveLength(2);
@@ -314,6 +320,7 @@ describe("capabilities, session pause, wake, and instance_id", () => {
     });
 
     await start();
+    await socketOpened();
     expect(Object.keys(getState().projects)).toEqual(["p1"]);
     expect(getState().instanceId).toBe("inst-1");
     FakeWebSocket.instances[0].emitOpen();

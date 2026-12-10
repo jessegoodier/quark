@@ -3,7 +3,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import {
   Account, AccountQuotaChanged, api, Artifact, ArtifactChanged, ArtifactComment, apiMismatch, BeadsStatus, Capabilities, CheckUpdated, Collection, DaemonEvent, Decision, DispatchRecord, Health, IssueDraft, MemoryProposal, NotAvailable, Notice, Preferences, Project, PullRequest,
-  COMMENT_THREAD_ANCHOR, OutboxMessage, ReviewUpdated, setAuthExpiredHandler, setWorkspaceAsleepHandler, SideChat, StandingRule, Task, TerminalOutput, TranscriptEntry, TranscriptItem, TRANSCRIPT_PAGE, WorkspaceAsleepError, wsUrl,
+  COMMENT_THREAD_ANCHOR, OutboxMessage, ReviewUpdated, setAuthExpiredHandler, setWorkspaceAsleepHandler, SideChat, socketUrl, StandingRule, Task, TerminalOutput, TranscriptEntry, TranscriptItem, TRANSCRIPT_PAGE, WorkspaceAsleepError,
 } from "./api";
 
 export interface AppState {
@@ -759,7 +759,18 @@ async function probeAndReconnect(gen: number) {
 
 function connect(cursor: number | null) {
   const gen = generation;
-  const sock = new WebSocket(wsUrl("/v1/events" + (cursor === null ? "" : `?cursor=${cursor}`)));
+  socketUrl("/v1/events" + (cursor === null ? "" : `?cursor=${cursor}`))
+    .then((url) => { if (gen === generation) openSocket(url, gen); })
+    .catch((err) => {
+      if (gen !== generation) return;
+      set({ connected: false, error: String(err?.message ?? err) });
+      setTimeout(() => { if (gen === generation) connect(cursor); }, backoff);
+      backoff = Math.min(backoff * 2, 5000);
+    });
+}
+
+function openSocket(url: string, gen: number) {
+  const sock = new WebSocket(url);
   ws = sock;
   sock.onopen = () => { backoff = 250; set({ connected: true, error: null }); };
   sock.onmessage = (m) => {
