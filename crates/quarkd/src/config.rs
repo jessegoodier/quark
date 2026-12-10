@@ -60,6 +60,9 @@ pub struct Config {
     /// URL template for "Open in VS Code / VSCodium" (`{path}` placeholder).
     /// Empty string disables the button.
     pub editor_url_template: Option<String>,
+    /// Run as a data-plane core: a public, token-checked API beside the
+    /// loopback one, secrets in Secrets Manager (`docs/engine/remote-core.md`).
+    pub remote: Option<crate::remote_core::RemoteConfig>,
 }
 
 impl Config {
@@ -85,11 +88,11 @@ impl Config {
     /// Effective feature capabilities advertised on `/v1/health` and enforced by `quarkd`.
     pub fn capabilities(&self) -> Capabilities {
         let hosted = self.is_hosted();
-        // On non-macOS there is no `/usr/bin/security` Keychain; disable by default
-        // when hosted or off macOS unless explicitly overridden.
+        // Cores use Secrets Manager. Otherwise, the Keychain is only
+        // available by default for local macOS installs.
         let keychain_disabled = self
             .disable_keychain
-            .unwrap_or(hosted || !cfg!(target_os = "macos"));
+            .unwrap_or(self.remote.is_none() && (hosted || !cfg!(target_os = "macos")));
         let sandbox_disabled = self.disable_sandbox.unwrap_or(hosted);
         let updates_disabled = self.disable_updates.unwrap_or(hosted);
         let hosts_disabled = self.disable_hosts.unwrap_or(hosted);

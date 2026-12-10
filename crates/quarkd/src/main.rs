@@ -18,7 +18,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the daemon (the default).
-    Serve(ServeArgs),
+    Serve(Box<ServeArgs>),
     /// Print the OpenAPI document for the /v1 API.
     Openapi,
     /// Copy the home's databases to <home>/backups/pre-<label> (the updater
@@ -340,6 +340,67 @@ struct ServeArgs {
     /// URL template for "Open in VS Code / VSCodium" (`{path}` placeholder; empty disables).
     #[arg(long, env = "QUARKD_EDITOR_URL")]
     editor_url: Option<String>,
+    /// `local` (the default: loopback only, no tokens) or `core`: also serve
+    /// a public API that takes tokens from the control plane, and keep
+    /// secrets in Secrets Manager (docs/engine/remote-core.md).
+    #[arg(long, env = "QUARKD_ROLE", value_enum, default_value_t = Role::Local)]
+    role: Role,
+    /// Core: where the load balancer reaches the public API.
+    #[arg(long, env = "QUARKD_PUBLIC_LISTEN", default_value = "0.0.0.0:8443")]
+    public_listen: SocketAddr,
+    /// Core: this data plane's id (`dp_…`).
+    #[arg(long, env = "QUARKD_DATA_PLANE")]
+    data_plane: Option<String>,
+    /// Core: the control plane's https URL.
+    #[arg(long, env = "QUARKD_CONTROL_PLANE")]
+    control_plane: Option<String>,
+    /// Core: the https URL clients reach this core at.
+    #[arg(long, env = "QUARKD_ADDRESS")]
+    address: Option<String>,
+    /// Core: the AWS region of its secrets.
+    #[arg(long, env = "AWS_REGION")]
+    region: Option<String>,
+    /// Core: the KMS key new secrets are encrypted with.
+    #[arg(long, env = "QUARKD_KMS_KEY")]
+    kms_key: Option<String>,
+    /// Core: where cloud nodes' relays dial in (docs/engine/remote-nodes.md).
+    #[arg(long, env = "QUARKD_NODE_LISTEN", default_value = "0.0.0.0:8444")]
+    node_listen: SocketAddr,
+    /// Core: the `host:port` nodes are told to dial.
+    #[arg(
+        long,
+        env = "QUARKD_NODE_ADDRESS",
+        default_value = "core.quark.internal:8444"
+    )]
+    node_address: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Role {
+    Local,
+    Core,
+}
+
+impl ServeArgs {
+    fn remote(&self) -> anyhow::Result<Option<quarkd::remote_core::RemoteConfig>> {
+        if self.role == Role::Local {
+            return Ok(None);
+        }
+        let need = |v: &Option<String>, flag: &str| {
+            v.clone()
+                .ok_or_else(|| anyhow::anyhow!("--role core needs {flag}"))
+        };
+        Ok(Some(quarkd::remote_core::RemoteConfig {
+            public_listen: self.public_listen,
+            data_plane: need(&self.data_plane, "--data-plane")?,
+            control_plane: need(&self.control_plane, "--control-plane")?,
+            address: need(&self.address, "--address")?,
+            region: need(&self.region, "--region")?,
+            kms_key: self.kms_key.clone(),
+            node_listen: self.node_listen,
+            node_address: self.node_address.clone(),
+        }))
+    }
 }
 
 fn main() -> anyhow::Result<()> {
@@ -390,7 +451,7 @@ fn widen_path() -> Vec<PathBuf> {
 
 async fn run(widened: Vec<PathBuf>) -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let command = cli.command.unwrap_or(Command::Serve(cli.serve));
+    let command = cli.command.unwrap_or(Command::Serve(Box::new(cli.serve)));
     // The daemon also logs to <home>/logs, so a daemon the app launched
     // (whose stderr goes nowhere) still leaves a log to diagnose from.
     let log_dir = match &command {
@@ -505,6 +566,8 @@ async fn run(widened: Vec<PathBuf>) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Serve(args) => {
+            let args = *args;
+            let remote = args.remote()?;
             let config = Config {
                 home: args.home.unwrap_or_else(config::default_home),
                 listen: args.listen,
@@ -524,6 +587,7 @@ async fn run(widened: Vec<PathBuf>) -> anyhow::Result<()> {
                 disable_import: args.disable_import,
                 github_connect_url: args.github_connect_url,
                 editor_url_template: args.editor_url,
+                remote,
             };
             quarkd::serve(config, args.engine).await
         }

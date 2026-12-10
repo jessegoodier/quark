@@ -14,3 +14,8 @@ It was built slice by slice beside firstmate, the bash engine Quark drove before
 - [Triggers, channels and the away policy](triggers.md) (slice 7): the inbox, watches and quiet modes.
 - [Worktree pool](worktrees.md) (slice 9): isolated worktrees from the native pool, with treehouse as a fallback.
 - [Remote workers](remote-workers.md) (Phase 6, proposed): workers on SSH and boxd machines, driven by the local quarkd.
+- [Remote auth](remote-auth.md) (Phase 6): the tokens, keys and role policy between people, the control plane, cores and nodes.
+- [The control plane](remote-control-plane.md) (Phase 6): sign-in, orgs, roles, the data-plane registry and the tokens for one data plane.
+- [quarkd as a data-plane core](remote-core.md) (Phase 6): the public, token-checked API, the route policy, Secrets Manager, registration and heartbeat.
+- [Cloud nodes dial in](remote-nodes.md) (Phase 6): EC2 worker nodes, their one-time enrolment, and the relay link they open to the core.
+- [Quark on AWS](remote-aws.md) (Phase 6): the stacks, deploy and teardown scripts, and the default-deny probe for the control plane and data planes.

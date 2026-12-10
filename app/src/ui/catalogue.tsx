@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import type { Decision } from "../api";
 import { useStore } from "../store";
-import { AttachButton, AttachmentList, AttachmentChip, Button, ButtonLink, ControlRow, CoordinatorMark, Disclosure, Field, FieldError, FieldHint, FolderPicker, Form, ImagePreview, FormActions, FormError, OptionCards, Select, TextArea, TextInput, Toggle, UsageMeter, Menu, CountBadge, BeadMarkdown, BeadText, ObjectRef, ActivityLog, ActivityChip, railFor, ProjectLabel, ProjectMark, ArtifactCard, KindMark, Icon, ICON_NAMES, IconButton, SegmentedControl, DecisionCard, DecisionEvidence, Kbd, Row, SectionLabel, StatusDot, Tone } from ".";
+import { AttachButton, AttachmentList, AttachmentChip, Button, ButtonLink, ControlRow, CoordinatorMark, Disclosure, Field, FieldError, FieldHint, FolderPicker, Form, ImagePreview, FormActions, FormError, OptionCards, Select, TextArea, TextInput, Toggle, UsageMeter, Menu, CountBadge, BeadMarkdown, BeadText, ObjectRef, ActivityLog, ActivityChip, railFor, ProjectLabel, ProjectMark, ArtifactCard, KindMark, Icon, ICON_NAMES, IconButton, SegmentedControl, DecisionCard, DecisionEvidence, Kbd, Row, SectionLabel, StatusDot, Tone, Badge, FilterChip, SearchBox, SectionNav, SettingGroup, SettingRow, Highlight, StatePill, StateShape, StepRow, Trail, Cite, CitedAnswer, SuggestionCard, BriefCard, QueuedNote, ChatRow, DiscussButton, Fit } from ".";
 
 export interface CatalogueEntry {
   /** The export's name in `src/ui`. */
@@ -216,6 +216,76 @@ export const CATALOGUE: CatalogueEntry[] = [
     example: () => <SegmentedExample />,
   },
   {
+    name: "Fit",
+    when: "Any text you don't control (names, titles, questions, paths, URLs) inside a bounded box: a row, chip, tab, card or header. Names truncate on one line; previews clamp to a few lines. See Long text in docs/design-system/README.md.",
+    contract: "lines (1 truncates with an ellipsis, 2+ clamps); as (the element); title (a fixed tooltip, else the full text shows on hover once cut). Always min-w-0, and long tokens break anywhere. Buttons, chips, ProjectLabel and ObjectRef already apply the rules.",
+    example: () => (
+      <div className="flex w-[260px] flex-col gap-2">
+        <div className="flex min-w-0 items-center gap-2 rounded-m border border-line px-2 py-1.5">
+          <Fit className="flex-1 font-medium">Cut a formal iris release from main, then deploy the tagged build to dev</Fit>
+          <span className="shrink-0 text-s text-dim">4m ago</span>
+        </div>
+        <Fit lines={2} className="text-dim">tempo/iris/sandbox/environments/development/gateway-with-the-agentic-presign-route/deploy.sh</Fit>
+        <Button wrap kind="primary">Cut a formal release from main, then deploy that tagged build</Button>
+        <div className="flex flex-wrap gap-1.5"><FilterChip label="Changed by the coordinator in the last week" count={12} /><Badge>Commits to the project repo on every merge</Badge></div>
+      </div>
+    ),
+  },
+  {
+    name: "Badge",
+    when: "Stick one or two words to a title: Changed, Commits to project repo, Unsaved changes. Not a button and not a count (use CountBadge).",
+    contract: "children is the words; tone neutral (default), action for news or a change, agent for something an agent did. One line, at most 240px; longer words truncate with the full text on hover.",
+    example: () => <div className="cat-inline"><Badge>Commits to project repo</Badge><Badge tone="action">Changed</Badge><Badge tone="agent">Proposed</Badge></div>,
+  },
+  {
+    name: "FilterChip",
+    when: "Narrow a list to one slice of it, with how many are in each: All, Changed, Needs attention. One is selected at a time.",
+    contract: "label; count (tabular, optional); selected (aria-pressed); onClick. Put the chips in a role=group with an aria-label. At most 240px; a long label truncates, the count never does.",
+    example: () => <FilterChipExample />,
+  },
+  {
+    name: "SearchBox",
+    when: "Search a page and jump to what it finds, as on Settings. For running commands use the palette.",
+    contract: "value, onChange; label names it; suggestions ({ id, kind?, label, detail? }) show while it has focus, filtered by the caller; onPick(id). Arrow keys move, Enter picks the highlighted (first by default), Escape closes then clears.",
+    example: () => <SearchBoxExample />,
+  },
+  {
+    name: "SectionNav",
+    when: "List a page's sections down its left side, each a link with an icon, as Settings does with its groups.",
+    contract: "label names the nav; items ({ id, label, icon, href, count?, marked?, markLabel? }); current is the selected id or null; onPick runs on click before the link is followed.",
+    example: () => <SectionNavExample />,
+  },
+  {
+    name: "SettingGroup",
+    when: "Head one group of settings: an icon, a name and the question the group answers, with its rows in one box.",
+    contract: "title, question?, icon?; children are SettingRows, divided by lines; id is the anchor a link scrolls to.",
+    example: () => (
+      <div style={{ width: 520 }}>
+        <SettingGroup title="Verification and merging" question="How does work ship?" icon="shield-check">
+          <SettingRow title="Merge pull requests when checks pass" help="The coordinator merges this project's pull requests as soon as they are green." control={<ToggleSample bare />} />
+          <SettingRow title="Holdout tests" help="Hidden tests that run before a pull request can merge." tags={<Badge>Commits to project repo</Badge>} />
+        </SettingGroup>
+      </div>
+    ),
+  },
+  {
+    name: "SettingRow",
+    when: "One setting: what it does, one line of help, its control on the right and anything wider under it.",
+    contract: "title, help?, control?, children? (a list or form under the title), tags? (Badges, a problem), query marks the search match in the title, focused scrolls to it and outlines it (after a jump).",
+    example: () => (
+      <div style={{ width: 520 }} className="rounded-m border border-line bg-surface-1">
+        <SettingRow title="Compact the conversation automatically" query="compact" focused={false} help="Quark asks the coordinator to wrap up first."
+          tags={<Badge tone="action">Changed</Badge>} control={<ToggleSample bare />} />
+      </div>
+    ),
+  },
+  {
+    name: "Highlight",
+    when: "Mark where a search matched inside a title or suggestion.",
+    contract: "text; query (case ignored, the first match is marked).",
+    example: () => <span><Highlight text="Merge pull requests when checks pass" query="checks" /></span>,
+  },
+  {
     name: "StatusDot",
     when: "Mark the state of a worker, project or item with one of the glossary's state words.",
     contract: "tone: busy | needs-you | ready | failed | parked | idle; label overrides the spoken name. Color is never the only cue: pair it with words in the row.",
@@ -273,7 +343,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     name: "Button",
     when: "An action. One primary per view; quiet for the least likely choice.",
-    contract: "kind: primary | secondary | quiet | danger (undoes or removes something); every other prop is a button's. Say what it does: 'Switch now', not 'OK'. buttonClass(kind) gives the same look to other elements.",
+    contract: "kind: primary | secondary | quiet | danger (undoes or removes something); every other prop is a button's. Say what it does: 'Switch now', not 'OK'. buttonClass(kind) gives the same look to other elements. One line that truncates (full text on hover) and never grows past its container; wrap lets an answer people must read whole (a decision's options) run onto more lines.",
     example: () => <div className="cat-inline"><Button kind="primary">Switch now</Button><Button>Wait a week</Button><Button kind="quiet">Open with evidence</Button><Button kind="danger">Revoke the rule</Button></div>,
   },
   {
@@ -422,9 +492,127 @@ export const CATALOGUE: CatalogueEntry[] = [
     contract: "d is the decision; links open in a new window, workers and decisions in the app.",
     example: () => <div style={{ maxWidth: 340 }}><DecisionEvidence d={SAMPLE} /></div>,
   },
+  {
+    name: "StatePill",
+    when: "Say the state of anything that waits, runs or finishes (a side chat, a brief, a queued message) in one vocabulary that reads without color.",
+    contract: "state: busy (dot, pulses) | needs (diamond) | done (ring) | queued (dashed ring) | failed (square) | idle (flat dot); label says it more exactly in the same state (Delivered, Held 12:40). Text keeps the normal color; border and shape carry the tone.",
+    example: () => <div className="cat-inline" style={{ flexWrap: "wrap" }}>
+      {(["busy", "needs", "done", "queued", "failed", "idle"] as const).map((s) => <StatePill key={s} state={s} />)}
+      <StatePill state="done" label="Delivered" />
+    </div>,
+  },
+  {
+    name: "StateShape",
+    when: "The StatePill's shape alone, in a row too tight for the word (a tab, a step). Say the state in words nearby.",
+    contract: "state as for StatePill; decorative (aria-hidden).",
+    example: () => <div className="cat-inline">{(["busy", "needs", "done", "queued", "failed", "idle"] as const).map((s) => <StateShape key={s} state={s} />)}</div>,
+  },
+  {
+    name: "StepRow",
+    when: "One step on a rail: what happened, in the past tense, with its state's shape and when. Stack them in a Trail.",
+    contract: "state (StatePill vocabulary); title; detail; when. Renders an li: put it in a Trail or an ol.",
+    example: () => <ol style={{ listStyle: "none", margin: 0, paddingLeft: 20 }}><StepRow state="done" title="Delivered to the coordinator" when="2m" /></ol>,
+  },
+  {
+    name: "Trail",
+    when: "What happened to something after it left you, step by step: a brief's trail from the coordinator, a worker's plan steps, a queued steer.",
+    contract: "label (small caps heading); steps: { state, title, detail?, when? }[]. Renders nothing without steps.",
+    example: () => <Trail label="From the coordinator" steps={[
+      { state: "done", title: "Delivered to the coordinator", when: "4m" },
+      { state: "done", title: "Started a worker on the export fix", when: "3m" },
+      { state: "busy", title: "Worker is fixing it", when: "now" },
+    ]} />,
+  },
+  {
+    name: "Cite",
+    when: "A numbered mark in an answer pointing at one of its sources. In agent markdown, BeadMarkdown's cites draws [n] as these.",
+    contract: "n; href opens the source when it is one of Quark's objects or a web page.",
+    example: () => <p style={{ margin: 0 }}>Safari drops the click<Cite n={1} /> since the 6.1 update<Cite n={2} href="#/catalogue" />.</p>,
+  },
+  {
+    name: "CitedAnswer",
+    when: "A side chat's reply, or any agent answer that should show what it read: numbered sources, cite marks in the text, follow-up questions to tap.",
+    contract: "author, when; sources: { title, meta?, href? }[] numbered from 1; children is the body (BeadMarkdown with cites={sources.length}); followUps are questions, not actions; after holds SuggestionCards.",
+    example: () => <CitedAnswer author="Side chat" when="2m" sources={[{ title: "Fix the Safari export button", meta: "worker" }, { title: "D-14", meta: "decision" }]}
+      followUps={["Since when?", "Who else is affected?"]}
+      after={<SuggestionCard actions={<Button kind="primary">Send to coordinator</Button>}>Ask the coordinator to retry the export worker on Safari 18.</SuggestionCard>}>
+      <BeadMarkdown project="catalogue" text="The worker stalled on the Safari test [1]; D-14 already says to keep Safari support [2]." cites={2} />
+    </CitedAnswer>,
+  },
+  {
+    name: "SuggestionCard",
+    when: "Something an agent proposes doing, with the buttons that do it. A side chat never acts on its own; every change it wants is one of these.",
+    contract: "label (Suggested); children says the action in one sentence; actions are buttons named for what they do, at most one primary.",
+    example: () => <SuggestionCard actions={<><Button kind="primary">Answer decision</Button><Button kind="quiet">Not now</Button></>}>Answer D-14 with "Switch now".</SuggestionCard>,
+  },
+  {
+    name: "BriefCard",
+    when: "A side chat's hand-off to the coordinator: draft (editable, in the side chat) or sent (read-only, in the side chat and the coordinator's conversation). Never the transcript.",
+    contract: "draft with onIntent and editable ask/because/open fields; intent do | context | remember | decide; sent: ask, because (string[]), open, from, state ({ state, label }), children (its Trail), actions.",
+    example: () => <div className="cat-inline" style={{ flexDirection: "column", alignItems: "stretch", maxWidth: 520 }}>
+      <BriefCard intent="do" ask="Fix the Safari export button" because={["Safari 18 drops the click", "The worker stalled on its test"]} open="Whether Firefox is affected"
+        from="Side chat: Why does export fail?" state={{ state: "done", label: "Delivered" }}>
+        <Trail label="From the coordinator" steps={[{ state: "done", title: "Started a worker on it", when: "1m" }]} />
+      </BriefCard>
+    </div>,
+  },
+  {
+    name: "QueuedNote",
+    when: "A message waiting for its recipient: a brief or message for a busy coordinator, a steer waiting for a worker's next tool boundary.",
+    contract: "state queued | sending | delivered | failed; note says what it waits for; onSendNow, onEdit, onCancel show while queued (Retry when failed).",
+    example: () => <QueuedNote note="Waits for the coordinator to finish its turn" onSendNow={() => undefined} onEdit={() => undefined} onCancel={() => undefined}>Fix the Safari export button</QueuedNote>,
+  },
+  {
+    name: "ChatRow",
+    when: "One side chat in a list (the Chats panel tab, search results).",
+    contract: "anchor kind (decision, issue, pull-request, worker, artifact; none for standalone) picks the mark; title; last line; when; unread (a labelled diamond); selected; href.",
+    example: () => <div style={{ maxWidth: 420 }}>
+      <ChatRow anchor="decision" title="Should we switch slice 2 now?" last="It agreed on all 212 dispatches." when="3m" unread href="#/catalogue" />
+      <ChatRow title="How do pools pick accounts?" last="By pool, then quota left." when="1h" href="#/catalogue" />
+    </div>,
+  },
+  {
+    name: "DiscussButton",
+    when: "On a decision, issue, pull request, worker or artifact: start a side chat about it, or open the latest one. It replaces every \"Ask the coordinator\" box outside the Agents tab.",
+    contract: "count of side chats about it (shown as a chip); label (Discuss); onClick. The Discuss wrapper in components/sidechat counts and opens them.",
+    example: () => <div className="cat-inline"><DiscussButton /><DiscussButton count={2} /></div>,
+  },
 ];
 
-function ToggleSample() {
+function ToggleSample({ bare }: { bare?: boolean }) {
   const [on, setOn] = useState(true);
+  if (bare) return <Toggle checked={on} onCheckedChange={setOn} label="Switch this setting" />;
   return <span className="cat-inline"><Toggle checked={on} onCheckedChange={setOn} label="Use this account" />{on ? "Enabled" : "Disabled"}</span>;
+}
+
+function FilterChipExample() {
+  const [f, setF] = useState("all");
+  const chips: [string, string, number][] = [["all", "All", 22], ["changed", "Changed", 5], ["attention", "Needs attention", 1]];
+  return <div className="cat-inline" role="group" aria-label="Show">{chips.map(([id, label, n]) => <FilterChip key={id} label={label} count={n} selected={f === id} onClick={() => setF(id)} />)}</div>;
+}
+
+function SearchBoxExample() {
+  const [q, setQ] = useState("");
+  const all = [
+    { id: "merging", kind: "Section", label: "Verification and merging", detail: "How does work ship?" },
+    { id: "merge-when-green", kind: "Setting", label: "Merge pull requests when checks pass", detail: "Verification and merging" },
+    { id: "away", kind: "Setting", label: "What reaches you while away or quiet", detail: "Notifications and automation" },
+  ];
+  const shown = all.filter((x) => x.label.toLowerCase().includes(q.trim().toLowerCase()))
+    .map((x) => ({ ...x, label: <Highlight text={x.label} query={q} /> }));
+  return <div style={{ width: 420 }}><SearchBox value={q} onChange={setQ} label="Search settings" placeholder="Search settings" suggestions={shown} suggestionsLabel="Jump to" onPick={() => setQ("")} /></div>;
+}
+
+function SectionNavExample() {
+  const [at, setAt] = useState("general");
+  return (
+    <div style={{ width: 240 }}>
+      <SectionNav label="Example sections" current={at} onPick={setAt} items={[
+        { id: "general", label: "General", icon: "id-card", href: "#/catalogue" },
+        { id: "repositories", label: "Repositories", icon: "repository", href: "#/catalogue" },
+        { id: "merging", label: "Verification and merging", icon: "shield-check", href: "#/catalogue", marked: true, markLabel: "Has changed settings" },
+        { id: "notifications", label: "Notifications and automation", icon: "bell", href: "#/catalogue", count: 2 },
+      ]} />
+    </div>
+  );
 }

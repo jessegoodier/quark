@@ -12,6 +12,7 @@ import { checkFirstRun } from "./firstRun";
 import { markInstallSeen, seenInstall, setUpdateStatus, updateBanner, useUpdateStatus } from "./appUpdate";
 import { UpdateBannerView } from "./screens/Updates";
 import { Button } from "./ui";
+import { ScreenBoundary } from "./shell/ScreenBoundary";
 
 
 export function App() {
@@ -20,7 +21,7 @@ export function App() {
   const queue = useAttention();
   const dock = useRef<HTMLInputElement>(null);
   // The Agents tab (the project route, or a worker open in it) has the coordinator's own box; every other screen has the dock.
-  const hasDock = route.name !== "project" && route.name !== "task";
+  const hasDock = route.name !== "project" && route.name !== "task" && route.name !== "sidechat";
   const health = useStore((s) => s.health);
   const caps = useCapabilities();
   useEffect(() => { if (health) void checkFirstRun(); }, [health]);
@@ -60,7 +61,7 @@ export function App() {
         {health && caps.updates && <UpdateBar />}
         <div className="main-stage">
           <ShellToggle />
-          <RouteView />
+          <ScreenBoundary resetKey={JSON.stringify(route)}><RouteView /></ScreenBoundary>
         </div>
         {hasDock && <Dock ref={dock} mod={MOD} />}
         <ShellDrawer />

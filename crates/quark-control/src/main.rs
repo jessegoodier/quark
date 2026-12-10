@@ -1,0 +1,266 @@
+//! `quark-control`: run the control plane.
+//!
+//! Configuration comes from the environment, so ECS can inject secrets
+//! from Secrets Manager without them touching a file or a command line.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use anyhow::Context;
+use clap::Parser;
+use quark_auth::{Issuer, KeyPair};
+use quark_control::db::{Db, DbConfig};
+use quark_control::idp::{GitHub, IdentityProvider, NotConfigured};
+use quark_control::App;
+
+#[derive(Parser)]
+#[command(
+    name = "quark-control",
+    version,
+    about = "Quark's multi-tenant control plane"
+)]
+struct Args {
+    /// Address to serve on. Behind a load balancer, all interfaces.
+    #[arg(long, env = "QUARK_CONTROL_LISTEN", default_value = "0.0.0.0:8080")]
+    listen: SocketAddr,
+    /// The public URL clients use; also the token issuer.
+    #[arg(long, env = "QUARK_CONTROL_URL")]
+    url: String,
+    #[command(flatten)]
+    db: DbArgs,
+    /// The token signing key, `<kid>.<seed>` (`quark-control keygen`).
+    #[arg(long, env = "QUARK_CONTROL_SIGNING_KEY", hide_env_values = true)]
+    signing_key: Option<String>,
+    #[arg(long, env = "QUARK_CONTROL_GITHUB_CLIENT_ID")]
+    github_client_id: Option<String>,
+    #[arg(
+        long,
+        env = "QUARK_CONTROL_GITHUB_CLIENT_SECRET",
+        hide_env_values = true
+    )]
+    github_client_secret: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Print a new signing key for QUARK_CONTROL_SIGNING_KEY.
+    Keygen,
+    /// Make the first admin, their org and a data plane (`bootstrap
+    /// --help`).
+    Bootstrap,
+}
+
+/// Where Postgres is: a URL, or its parts as RDS hands them out.
+#[derive(clap::Args)]
+struct DbArgs {
+    /// Postgres URL (credentials included; injected as a secret).
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_URL", hide_env_values = true)]
+    database_url: Option<String>,
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_HOST")]
+    database_host: Option<String>,
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_PORT", default_value_t = 5432)]
+    database_port: u16,
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_NAME", default_value = "postgres")]
+    database_name: String,
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_USER")]
+    database_user: Option<String>,
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_PASSWORD", hide_env_values = true)]
+    database_password: Option<String>,
+    /// Connect to Postgres without TLS. Local tests only.
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_INSECURE")]
+    database_insecure: bool,
+    /// Extra CA roots for Postgres (PEM file), such as the RDS bundle.
+    #[arg(long, env = "QUARK_CONTROL_DATABASE_CA")]
+    database_ca: Option<std::path::PathBuf>,
+}
+
+impl DbArgs {
+    async fn connect(self) -> anyhow::Result<Db> {
+        let url = match (self.database_url, self.database_host) {
+            (Some(u), _) => u,
+            (None, Some(host)) => DbConfig::conninfo(
+                &host,
+                self.database_port,
+                &self.database_name,
+                self.database_user
+                    .as_deref()
+                    .context("QUARK_CONTROL_DATABASE_USER is required with a host")?,
+                self.database_password
+                    .as_deref()
+                    .context("QUARK_CONTROL_DATABASE_PASSWORD is required with a host")?,
+            ),
+            (None, None) => anyhow::bail!(
+                "set QUARK_CONTROL_DATABASE_URL, or QUARK_CONTROL_DATABASE_HOST and its parts"
+            ),
+        };
+        let ca_pem = match &self.database_ca {
+            Some(p) => Some(
+                std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?,
+            ),
+            None => None,
+        };
+        Db::connect(&DbConfig {
+            url,
+            tls: !self.database_insecure,
+            ca_pem,
+        })
+        .await
+    }
+}
+
+/// `quark-control bootstrap`: the first admin, signed in later with the
+/// GitHub account given here, an org they administer, and a pending data
+/// plane whose registration code the deployer made and keeps. Safe to run
+/// again: it finds what exists and renews the code of a data plane that
+/// has not registered yet. Prints the ids as JSON.
+#[derive(Parser)]
+#[command(name = "quark-control bootstrap")]
+struct BootstrapArgs {
+    #[command(flatten)]
+    db: DbArgs,
+    /// The admin's numeric GitHub user id (stable, unlike the login).
+    #[arg(long, env = "QUARK_BOOTSTRAP_GITHUB_ID")]
+    github_id: String,
+    #[arg(long, env = "QUARK_BOOTSTRAP_GITHUB_LOGIN")]
+    github_login: String,
+    #[arg(long, env = "QUARK_BOOTSTRAP_ORG")]
+    org: String,
+    #[arg(long, env = "QUARK_BOOTSTRAP_DATA_PLANE")]
+    data_plane: String,
+    #[arg(long, env = "QUARK_BOOTSTRAP_REGION")]
+    region: String,
+    /// sha256 (hex) of the registration code; the code itself never
+    /// reaches the control plane before the core spends it.
+    #[arg(long, env = "QUARK_BOOTSTRAP_REGISTRATION_SHA256")]
+    registration_sha256: String,
+}
+
+async fn bootstrap(args: BootstrapArgs) -> anyhow::Result<()> {
+    let h = &args.registration_sha256;
+    if h.len() != 64
+        || !h
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        anyhow::bail!("the registration hash must be 64 lowercase hex characters");
+    }
+    let db = args.db.connect().await?;
+    let user = db
+        .upsert_identity(
+            "github",
+            &args.github_id,
+            Some(&args.github_login),
+            &args.github_login,
+        )
+        .await?;
+    let org = match db
+        .orgs_of(&user.id)
+        .await?
+        .into_iter()
+        .find(|o| o.name == args.org)
+    {
+        Some(o) => o,
+        None => db.create_org(&args.org, &user.id).await?,
+    };
+    let dp = match db
+        .data_planes_of(&org.id)
+        .await?
+        .into_iter()
+        .find(|d| d.name == args.data_plane)
+    {
+        Some(d) => {
+            if !db.renew_registration(&d.id, h).await? {
+                tracing::info!(data_plane = %d.id, "already registered; code unchanged");
+            }
+            d
+        }
+        None => {
+            db.create_data_plane(&org.id, &args.data_plane, &args.region, h)
+                .await?
+        }
+    };
+    println!(
+        "{}",
+        serde_json::json!({"user": user.id, "org": org.id, "data_plane": dp.id, "status": dp.status})
+    );
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,tower_http=info".into()),
+        )
+        .init();
+    // Before parsing, so these run without the server's settings.
+    match std::env::args().nth(1).as_deref() {
+        Some("keygen") => {
+            println!("{}", KeyPair::generate()?.to_secret());
+            return Ok(());
+        }
+        Some("bootstrap") => {
+            let args = BootstrapArgs::parse_from(
+                std::iter::once("quark-control bootstrap".to_string())
+                    .chain(std::env::args().skip(2)),
+            );
+            return bootstrap(args).await;
+        }
+        _ => {}
+    }
+    let args = Args::parse();
+
+    let url = url::Url::parse(&args.url).context("QUARK_CONTROL_URL")?;
+    if url.scheme() != "https"
+        && !url
+            .host_str()
+            .is_some_and(|h| h == "127.0.0.1" || h == "localhost")
+    {
+        anyhow::bail!("QUARK_CONTROL_URL must be https");
+    }
+    let key = KeyPair::from_secret(
+        args.signing_key
+            .as_deref()
+            .context("QUARK_CONTROL_SIGNING_KEY is required")?,
+    )?;
+    // Sign-in waits for the GitHub OAuth app; keys, registration and
+    // heartbeats work without it.
+    let idp: Arc<dyn IdentityProvider> = match (
+        args.github_client_id.filter(|s| !s.is_empty()),
+        args.github_client_secret.filter(|s| !s.is_empty()),
+    ) {
+        (Some(id), Some(secret)) => Arc::new(GitHub::new(id, secret)?),
+        _ => {
+            tracing::warn!("no GitHub OAuth app configured; sign-in is off");
+            Arc::new(NotConfigured("github"))
+        }
+    };
+    let db = args.db.connect().await?;
+
+    let app = Arc::new(App {
+        db,
+        issuer: Issuer::new(args.url.trim_end_matches('/'), key),
+        idp,
+    });
+    let router = quark_control::router(app).layer(tower_http::trace::TraceLayer::new_for_http());
+    let listener = tokio::net::TcpListener::bind(args.listen).await?;
+    tracing::info!(listen = %args.listen, "quark-control serving");
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown())
+        .await?;
+    Ok(())
+}
+
+/// ECS stops a task with SIGTERM; a person with Ctrl-C.
+async fn shutdown() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM handler");
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+}

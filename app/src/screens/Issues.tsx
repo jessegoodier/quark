@@ -19,6 +19,7 @@ import { IssueDraftDrawer } from "./IssueDraftDrawer";
 import "./issues.css";
 import { BeadText } from "../ui/BeadText";
 import { rememberBeadNames } from "../beadNames";
+import { Discuss } from "../components/sidechat/ChatsPanel";
 
 export function Issues({ project: pid, id }: { project: string; id?: string }) {
   const project = useStore((s) => s.projects[pid]);
@@ -195,7 +196,7 @@ function BeadsStrip({ b, onNew }: { b: BeadsStatus; onNew: () => void }) {
       </span>
       {activeRules(b).length > 0
         ? <button type="button" className="btn" onClick={() => void sync()} disabled={busy}>{busy ? "Syncing…" : "Sync now"}</button>
-        : <a className="btn" href={href({ name: "settings", project: b.project_id })} data-testid="beads-sync-settings">Sync settings</a>}
+        : <a className="btn" href={href({ name: "settings", project: b.project_id, group: "repositories", setting: "issue-sync" })} data-testid="beads-sync-settings">Sync settings</a>}
       <button type="button" className="btn primary" onClick={onNew} title="New issue (n)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         New issue
@@ -266,9 +267,9 @@ function IssueView({ pid, i, asking, onAsk }: { pid: string; i: IssueDetail; ask
           <span className="mono">{i.id}</span><span>{i.issue_type} · P{i.priority}</span>
           {i.status !== "open" && <span>{statusLabel(i.status)}</span>}
           {gh && <span>GitHub <a href={i.external_ref!} target="_blank" rel="noreferrer">{gh}</a></span>}
-          {i.labels.map((l) => <span key={l} className="pill">{l}</span>)}
+          {i.labels.map((l) => <span key={l} className="pill" title={l}>{l}</span>)}
         </div>
-        <h2>{i.title}</h2>
+        <div className="flex items-start gap-2"><h2 className="min-w-0 flex-1">{i.title}</h2><Discuss pid={pid} anchor={{ kind: "issue", id: i.id, title: i.title }} /></div>
         {i.description && <div className="issue-desc"><BeadText text={i.description} project={pid} link /></div>}
       </div>
       {i.blocked_by_issues.length > 0 && (

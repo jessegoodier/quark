@@ -15,6 +15,7 @@ pub mod chat;
 pub mod classifier;
 pub mod clear;
 pub mod clone_sync;
+pub mod comment_threads;
 pub mod compaction;
 pub mod compat;
 pub mod config;
@@ -59,12 +60,15 @@ pub mod project_sources;
 pub mod projector;
 pub mod provision;
 pub mod recovery;
+pub mod remote_core;
+pub mod remote_nodes;
 pub mod runtime;
 pub mod sandbox;
 pub mod secrets;
 pub mod sessions;
 pub mod settings;
 pub mod setup;
+pub mod side_chats;
 pub mod spend;
 pub mod status;
 pub mod store;
@@ -114,6 +118,11 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
             config.listen
         );
     }
+    let hosted = config.is_hosted();
+    let capabilities = config.capabilities();
+    if hosted && config.remote.is_some() {
+        anyhow::bail!("--role core cannot be combined with hosted workspace mode");
+    }
     // Before anything is opened in the home: a rollback's restore, then an
     // older home is brought forward, a newer one refused.
     if let Some(b) = backup::restore_pending(&config.home)? {
@@ -130,26 +139,34 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
             migrated.to
         );
     }
+    // Select storage before any component reads secrets.
+    let secret_store = if let Some(r) = &config.remote {
+        r.check()?;
+        secrets::DefaultStore::Aws(secrets::SecretsManager::new(
+            &r.region,
+            &r.data_plane,
+            r.kms_key.clone(),
+        ))
+    } else if capabilities.keychain {
+        secrets::DefaultStore::Keychain(secrets::Keychain::default())
+    } else {
+        secrets::DefaultStore::Disabled
+    };
+    secrets::set_default_store(secret_store.clone()).map_err(|e| anyhow::anyhow!(e))?;
     native_worktrees::use_home(&config.home);
     std::fs::create_dir_all(config.home.join("logs"))
         .with_context(|| format!("creating {}", config.home.display()))?;
-    let hosted = config.is_hosted();
-    let capabilities = config.capabilities();
     let instance_id = config::load_or_create_instance_id(&config.home)
         .with_context(|| format!("loading instance_id in {}", config.home.display()))?;
     let db_path = config.db_path();
     let store =
         Arc::new(Store::open(&db_path).with_context(|| format!("opening {}", db_path.display()))?);
-    // Account and Project credentials, kept in the Keychain when enabled.
-    // When disabled (hosted or off macOS), use DisabledSecrets so `/usr/bin/security`
-    // is never invoked.
-    let secret_store: Arc<dyn crate::secrets::SecretStore> = if capabilities.keychain {
-        Arc::new(crate::secrets::Keychain::default())
-    } else {
-        Arc::new(crate::secrets::DisabledSecrets)
-    };
-    let credentials = Arc::new(credentials::Credentials::new(store.clone(), secret_store));
-    if capabilities.keychain && cfg!(target_os = "macos") {
+    let credentials = Arc::new(credentials::Credentials::new(
+        store.clone(),
+        Arc::new(secret_store),
+    ));
+    // Move legacy Keychain items to their owners before they are used.
+    if config.remote.is_none() && capabilities.keychain && cfg!(target_os = "macos") {
         let projects: Vec<String> = store
             .list_projects()
             .map(|ps| ps.into_iter().map(|p| p.id).collect())
@@ -174,8 +191,10 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         }
     }
     // Re-attach any workspace shell windows that survived a daemon restart (Q5).
-    if let Err(e) = sessions.adopt_shells().await {
-        tracing::debug!(error = %e, "workspace shells not adopted");
+    if config.remote.is_none() {
+        if let Err(e) = sessions.adopt_shells().await {
+            tracing::debug!(error = %e, "workspace shells not adopted");
+        }
     }
     let events_path = config.events_path();
     let events = quark_eventlog::SqliteEventLog::open(&events_path)
@@ -219,6 +238,22 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         }
         None => None,
     };
+    // As a data plane's core: its key and registration, before worker hosts
+    // (its EC2 nodes take tokens it signs).
+    let core = match config.remote.clone() {
+        Some(r) => {
+            let http = reqwest::Client::builder()
+                .user_agent(concat!("quarkd/", env!("CARGO_PKG_VERSION")))
+                .timeout(std::time::Duration::from_secs(20))
+                .build()?;
+            let core =
+                remote_core::Core::start(r, &config.home, &secrets::default_store(), http.clone())
+                    .await
+                    .context("starting as a data-plane core")?;
+            Some((Arc::new(core), http))
+        }
+        None => None,
+    };
     // Workers may also run on the hosts in `<home>/hosts.yaml`.
     let worker_hosts = match (&native, &dispatch) {
         (Some(n), Some(d)) => {
@@ -237,6 +272,16 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
                 busy: {
                     let s = n.supervisor.clone();
                     Arc::new(move |h: &quark_core::HostId| s.busy_on(h))
+                },
+                nodes: match (&config.remote, &core) {
+                    (Some(r), Some((c, _))) => Some(worker_hosts::NodeWiring {
+                        issuer: c.issuer().clone(),
+                        data_plane: r.data_plane.clone(),
+                        region: r.region.clone(),
+                        listen: r.node_listen,
+                        address: r.node_address.clone(),
+                    }),
+                    _ => None,
                 },
             };
             match worker_hosts::WorkerHosts::start(&config.home, wiring).await {
@@ -416,6 +461,25 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         );
         tokio::spawn(switches.run(switch::INTERVAL))
     });
+    let beads = Arc::new(
+        beads::Beads::new(
+            std::env::var_os("QUARK_BD").map(Into::into),
+            format!("http://{}", config.listen),
+        )
+        .with_auto_setup(),
+    );
+    // Side chats with the coordinators, each its own harness session.
+    let side_chats = Arc::new(
+        side_chats::SideChats::new(
+            store.clone(),
+            layout.home.clone(),
+            Arc::new(side_chats::CliAsker),
+        )
+        .with_harnesses(harnesses.clone(), accounts.clone())
+        .with_beads(beads.clone())
+        .with_inbox(triggers.clone()),
+    );
+    side_chats.recover();
     let compactor = Arc::new(compaction::Compactor::from_env(
         quark_transcript::SessionRoots::from_env(),
     ));
@@ -428,7 +492,8 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
             ),
             hands: Arc::new(
                 coordinator_hands::EngineHands::new(store.clone(), engine.clone())
-                    .with_channels(triggers.clone()),
+                    .with_channels(triggers.clone())
+                    .with_side_chats(side_chats.clone()),
             ),
             base_url: format!("http://{}", config.listen),
         };
@@ -485,13 +550,6 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         Some(tokio::spawn(check.run(every)))
     });
 
-    let beads = Arc::new(
-        beads::Beads::new(
-            std::env::var_os("QUARK_BD").map(Into::into),
-            format!("http://{}", config.listen),
-        )
-        .with_auto_setup(),
-    );
     beads.watch_all(store.clone(), layout.home.clone());
     tokio::spawn({
         let (beads, store, home) = (beads.clone(), store.clone(), layout.home.clone());
@@ -529,6 +587,7 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         compaction: compactor,
         beads,
         coordinator: native_turns,
+        side_chats: Some(side_chats),
     };
     let runtime = Arc::new(runtime::DaemonRuntime {
         instance_id,
@@ -541,8 +600,33 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
     let decision_beads_task = api::spawn_decision_beads(state.clone());
     let task_issues_task = api::spawn_task_issues(state.clone());
     let memory_triage_task = api::spawn_memory_triage(state.clone());
+    let mut remote_tasks = Vec::new();
+    if let (Some(r), Some((core, http))) = (config.remote.clone(), core.clone()) {
+        let auth = Arc::new(remote_core::Auth::new(&r, http));
+        if let Err(e) = auth.refresh().await {
+            tracing::warn!(error = %format!("{e:#}"), "control plane keys not fetched yet; will retry on first token");
+        }
+        let public = remote_core::public_router(
+            api::core_router(state.clone(), runtime.clone(), &[]),
+            auth,
+            core.info.clone(),
+        );
+        remote_tasks.push(core.clone().spawn_heartbeats());
+        remote_tasks.push(tokio::spawn(async move {
+            if let Err(e) =
+                remote_core::serve_public(r.public_listen, public, shutdown_signal()).await
+            {
+                tracing::error!(error = %format!("{e:#}"), "core API stopped");
+            }
+        }));
+    }
+    let build_loopback_api = if config.remote.is_some() {
+        api::core_router
+    } else {
+        api::router_with_runtime
+    };
     let mut loopback_app =
-        api::router_with_runtime(state.clone(), runtime.clone(), &config.allow_origins);
+        build_loopback_api(state.clone(), runtime.clone(), &config.allow_origins);
     if let Some(n) = &native {
         loopback_app = loopback_app.nest(native::WORKER_PREFIX, n.worker_router());
     }
@@ -591,6 +675,9 @@ pub async fn serve(config: Config, engine: EngineKind) -> anyhow::Result<()> {
         axum::serve(listener, loopback_app)
             .with_graceful_shutdown(shutdown_signal())
             .await?;
+    }
+    for t in remote_tasks {
+        t.abort();
     }
     projector_task.abort();
     outbox_task.abort();
