@@ -1,0 +1,92 @@
+api/openapi.json
+  h_cca6aa2712613d 2359-2401,14032-14082,15621-15628
+app/CONTRACT.md
+  h_cca6aa2712613d 15,78-79
+app/e2e/app.spec.ts
+  h_cca6aa2712613d 1092-1093,1097-1105,1109-1111,1115-1117,1143-1162,1165-1168,1172-1173,1183-1185,1187-1196,1203-1219,2075-2080,2089,2116
+app/e2e/longText.spec.ts
+  h_cca6aa2712613d 29
+app/e2e/shell.spec.ts
+  h_cca6aa2712613d 15
+app/mock/daemon.mjs
+  h_cca6aa2712613d 1508-1519,1768-1773,2700-2709
+app/src/api/harnesses.ts
+  h_cca6aa2712613d 24-31,39
+app/src/screens/Dispatch.tsx
+  h_cca6aa2712613d 13,24-25,27,189-200,217-218,287-288,290-294,296-304,306-307,309-311,313-343,398-403,405-406,408-434,438-460,462-525,527-529
+app/src/ui/CandidateChip.tsx
+  h_cca6aa2712613d 1-102
+app/src/ui/CandidateEditor.tsx
+  h_cca6aa2712613d 1-135
+app/src/ui/Icon.tsx
+  h_cca6aa2712613d 42
+app/src/ui/ModelPicker.tsx
+  h_cca6aa2712613d 1-77
+app/src/ui/Popover.tsx
+  h_cca6aa2712613d 1-37
+app/src/ui/SegmentedControl.tsx
+  h_cca6aa2712613d 9,11-14,19-20,24-25,28
+app/src/ui/catalogue.tsx
+  h_cca6aa2712613d 6,580-626,666-687
+app/src/ui/index.tsx
+  h_cca6aa2712613d 108-114
+crates/quark-harness/manifests/claude-code.toml
+  h_cca6aa2712613d 17-18
+crates/quark-harness/src/catalog.rs
+  h_cca6aa2712613d 26-37,50,54,56,59-60,64-65
+crates/quark-systems/src/harness.rs
+  h_cca6aa2712613d 112-144
+crates/quarkd/src/api/harnesses.rs
+  h_cca6aa2712613d 1,3-5,9,36-59,81,90
+crates/quarkd/src/engine/native_dispatch_engine.rs
+  h_cca6aa2712613d 122-149,856-905
+crates/quarkd/src/harness/builtin.rs
+  h_cca6aa2712613d 11-14,146-181,287-336
+crates/quarkd/src/harness/mod.rs
+  h_cca6aa2712613d 20,150-160,348,351-354,377-399,401
+crates/quarkd/src/lib.rs
+  h_cca6aa2712613d 226-232
+docs/design-system/README.md
+  h_cca6aa2712613d 113-123
+docs/design-system/VENDORED.md
+  h_cca6aa2712613d 7
+docs/design-system/components/CandidateChip/README.md
+  h_cca6aa2712613d 1-10
+docs/design-system/components/CandidateChip/preview.html
+  h_cca6aa2712613d 1-17
+docs/design-system/components/CandidateEditor/README.md
+  h_cca6aa2712613d 1-15
+docs/design-system/components/CandidateEditor/preview.html
+  h_cca6aa2712613d 1-26
+docs/design-system/components/CandidateSet/README.md
+  h_cca6aa2712613d 1-8
+docs/design-system/components/CandidateSet/preview.html
+  h_cca6aa2712613d 1-21
+docs/design-system/components/ModelPicker/README.md
+  h_cca6aa2712613d 1-9
+docs/design-system/components/ModelPicker/preview.html
+  h_cca6aa2712613d 1-14
+docs/design-system/components/Popover/README.md
+  h_cca6aa2712613d 1-8
+docs/design-system/components/Popover/preview.html
+  h_cca6aa2712613d 1-15
+docs/design-system/components/SegmentedControl/README.md
+  h_cca6aa2712613d 9
+docs/design-system/components/bundle.css
+  h_cca6aa2712613d 618-680
+docs/design-system/components/bundle.js
+  h_cca6aa2712613d 1,595-597,1039-1170,1181-1182
+docs/design-system/components/index.d.ts
+  h_cca6aa2712613d 602-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "48a86f234959c884383a61dfaf6e3a181a95b90e",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
