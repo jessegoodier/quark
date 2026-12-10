@@ -246,13 +246,19 @@ pub(super) struct Api;
 
 /// This module's routes, merged into the `/v1` router.
 pub(super) fn router() -> axum::Router<AppState> {
-    use axum::routing::{delete, get, post};
+    use axum::routing::{get, post};
     axum::Router::new()
         .route("/v1/projects/{id}/terminals", get(list_terminals))
         .route("/v1/terminals/{id}", get(get_terminal))
         .route("/v1/terminals/{id}/input", post(input))
         .route("/v1/terminals/{id}/resize", post(resize))
         .route("/v1/terminals/{id}/snapshot", post(snapshot))
+}
+
+/// Plain workspace shells are available on local and hosted workspace daemons.
+pub(super) fn shell_router() -> axum::Router<AppState> {
+    use axum::routing::{delete, get};
+    axum::Router::new()
         .route("/v1/shells", get(list_shells).post(create_shell))
         .route("/v1/shells/{id}", delete(close_shell))
 }

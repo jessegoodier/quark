@@ -14,7 +14,7 @@ import React, { useEffect, useState } from "react";
 import { isHostedPage, type Project } from "../api";
 import { go } from "../nav";
 import { useCapabilities, useStore } from "../store";
-import { Menu, type MenuAction, type MenuGroup } from "../ui";
+import { Fit, Menu, type MenuAction, type MenuGroup } from "../ui";
 
 export type DesktopAppId = "vscodium" | "finder";
 
@@ -192,12 +192,12 @@ function folderGroup(folders: readonly OpenFolder[], current: OpenFolder, pick: 
   };
 }
 
-/** "Open <folder> in <icon>", the folder name cut short when long; the button's title holds it in full. */
+/** "Open <folder> in <icon>", the folder name cut short when long. */
 function MainLabel({ folder, icon }: { folder: OpenFolder; icon: React.ReactNode }) {
   return (
     <>
       <span>Open</span>
-      <span className="ph-open-folder min-w-0 truncate" data-testid="open-in-folder">{folder.short}</span>
+      <Fit className="ph-open-folder" testid="open-in-folder">{folder.short}</Fit>
       <span>in</span>
       {icon}
     </>

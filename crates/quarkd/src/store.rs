@@ -37,12 +37,13 @@ mod outbox;
 mod preferences;
 mod pull_requests;
 mod screen_prompts;
+mod side_chats;
 mod switches;
 mod task_issues;
 pub use switches::SwitchRow;
 pub use task_issues::TaskIssueLink;
 
-pub use accounts::{default_account_id, AccountRow, AccountState, KEYCHAIN_PREFIX};
+pub use accounts::{default_account_id, AccountRow, AccountState, KEYCHAIN_PREFIX, TOKEN_ACCOUNT};
 pub use artifacts::{ArtifactFilter, PendingArtifact, ARTIFACT_VERB};
 pub use coordinator::{coordinator_decision_id, coordinator_decision_key};
 pub use credentials::CredentialRow;
@@ -53,6 +54,9 @@ pub use pull_requests::{
     StrandedMerge,
 };
 pub use screen_prompts::{coordinator_prompt_key, CoordinatorPrompt};
+pub use side_chats::{
+    one_line as side_chat_one_line, BriefBody, MessageExtra, SideChatSession, COMMENT_ANCHOR,
+};
 
 /// One `worker.output` event to append.
 #[derive(Debug, Clone)]

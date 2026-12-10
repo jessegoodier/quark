@@ -2,16 +2,18 @@
 // content shown by kind, and its versions. It opens beside the coordinator as a project panel tab,
 // or at full width from the Library (Expand).
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { api, artifactContentUrl, pageUrl, type Artifact, type ArtifactVersion, type CommentAnchor } from "../../api";
+import { api, artifactContentUrl, daemonFetch, pageUrl, type Artifact, type ArtifactVersion } from "../../api";
 import { href } from "../../nav";
-import { putArtifact, useStore } from "../../store";
+import { loadArtifactComments, putArtifact, useStore } from "../../store";
 import { ago, errText } from "../../util";
+import { downloadLink } from "../../downloads";
 import { artifactBySlug, makerOf, sortRows, splitMermaid, taskArtifacts, toTable } from "../../artifacts";
 import { useLabels } from "../../persona";
 import { ArtifactCompare, ArtifactEditor } from "./ArtifactTools";
 import { MermaidDiagram } from "./Mermaid";
-import { ArtifactComments, selectionAnchor } from "./ArtifactComments";
+import { Threaded } from "./Threaded";
 import { BeadMarkdown, Button, ButtonLink, buttonClass, Icon, IconButton, KIND_LABEL, KindMark, Row, SectionLabel, Select } from "../../ui";
+import { Discuss } from "../sidechat/ChatsPanel";
 
 /** The library entry for `slug`, fetching it once when the store does not have it (an archived one). */
 export function useArtifact(pid: string, slug: string): { artifact: Artifact | undefined; missing: boolean } {
@@ -37,11 +39,12 @@ export function ArtifactView({ pid, slug, full = false }: { pid: string; slug: s
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"view" | "compare" | "edit">("view");
-  const [showComments, setShowComments] = useState(full);
-  const [quote, setQuote] = useState<CommentAnchor | null>(null);
+  const [showThreads, setShowThreads] = useState(true);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const waiting = useStore((s) => (a ? (s.artifactComments[a.id] ?? []).filter((c) => c.state !== "resolved").length : 0));
+  const loaded = useStore((s) => (a ? s.artifactComments[a.id] : undefined));
+  const waiting = (loaded ?? []).filter((c) => c.state !== "resolved").length;
   const current = a?.current_version;
+  useEffect(() => { if (a) void loadArtifactComments(pid, a.id).catch(() => undefined); }, [pid, a?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new version shows itself; an older one stays picked until you pick again.
   useEffect(() => { setPicked(null); }, [current]);
   useEffect(() => {
@@ -59,6 +62,7 @@ export function ArtifactView({ pid, slug, full = false }: { pid: string; slug: s
   const maker = makerOf(shown?.created_by ?? a.created_by, tasks, l.Role("coordinator"));
   const text = isText(file, shown?.mime ?? a.mime);
   const canCompare = text && !!versions && versions.length > 1 && n > Math.min(...versions.map((v) => v.n));
+  const page = mode === "view" && /\.html?$/i.test(file);
 
   const act = (f: () => Promise<Artifact>) => {
     setError(null); setBusy(true);
@@ -85,6 +89,7 @@ export function ArtifactView({ pid, slug, full = false }: { pid: string; slug: s
           </div>
         </div>
         <div className="artifact-view-actions">
+          <Discuss pid={pid} anchor={{ kind: "artifact", id: a.slug, title: a.title }} alt={a.id} />
           {versions && versions.length > 1 ? (
             <Select aria-label="Version" value={String(n)} onValueChange={(v) => setPicked(Number(v))}>
               {versions.map((v) => <option key={v.n} value={String(v.n)}>{`v${v.n}${v.n === a.current_version ? " (current)" : ""}`}</option>)}
@@ -93,14 +98,13 @@ export function ArtifactView({ pid, slug, full = false }: { pid: string; slug: s
           {canCompare && <IconButton label="Compare with an earlier version" aria-pressed={mode === "compare"} kind={mode === "compare" ? "secondary" : "quiet"}
             onClick={() => setMode(mode === "compare" ? "view" : "compare")} data-testid="artifact-compare-toggle"><Icon name="compare" /></IconButton>}
           {text && !old && mode !== "edit" && <IconButton label="Edit" onClick={() => setMode("edit")} data-testid="artifact-edit"><Icon name="edit" /></IconButton>}
-          <IconButton label={showComments ? "Hide comments" : "Comments (select words first to quote them)"} aria-pressed={showComments} kind={showComments ? "secondary" : "quiet"}
-            onMouseDown={(e) => e.preventDefault()} data-testid="artifact-comments-toggle"
-            onClick={() => { const q = selectionAnchor(bodyRef.current); if (q) { setQuote(q); setShowComments(true); } else setShowComments(!showComments); }}>
+          <IconButton label={showThreads ? "Hide comment threads" : "Show comment threads"} aria-pressed={showThreads} kind={showThreads ? "secondary" : "quiet"}
+            data-testid="artifact-comments-toggle" onClick={() => setShowThreads(!showThreads)}>
             <Icon name="comment" />{waiting > 0 && <span className="artifact-comment-count" data-testid="artifact-comment-count">{waiting}</span>}
           </IconButton>
           <IconButton label={a.pinned ? "Unpin" : "Pin"} aria-pressed={a.pinned} disabled={busy}
             onClick={() => act(() => api.updateArtifact(pid, a.id, { pinned: !a.pinned }))} data-testid="artifact-pin"><Icon name="pin" /></IconButton>
-          <a className={buttonClass("quiet", undefined, true)} href={artifactContentUrl(pid, a.id, n)} download={file} aria-label="Download" title="Download"><Icon name="download" /></a>
+          <a className={buttonClass("quiet", undefined, true)} {...downloadLink(artifactContentUrl(pid, a.id, n), file, (e) => setError(errText(e)))} aria-label="Download" title="Download" data-testid="artifact-download"><Icon name="download" /></a>
           {full
             ? <ButtonLink kind="quiet" href={href({ name: "artifact", project: pid, slug: a.slug })} data-testid="artifact-collapse"><Icon name="collapse" />Beside the {l.role("coordinator")}</ButtonLink>
             : <ButtonLink kind="quiet" href={href({ name: "library", project: pid, slug: a.slug })} data-testid="artifact-expand"><Icon name="expand" />Expand</ButtonLink>}
@@ -114,14 +118,12 @@ export function ArtifactView({ pid, slug, full = false }: { pid: string; slug: s
       )}
       {error && <div className="artifact-view-error" role="alert">{error}</div>}
       {a.summary && !old && <p className="artifact-view-summary">{a.summary}</p>}
-      <div className={"artifact-view-main" + (showComments ? " with-comments" : "")}>
-      <div className="artifact-view-body" ref={bodyRef}>
-        {mode === "edit" ? <ArtifactEditor key={a.id} artifact={a} onDone={() => setMode("view")} />
-          : mode === "compare" && canCompare && versions ? <ArtifactCompare artifact={a} versions={versions} n={n} />
-          : <ArtifactBody artifact={a} n={n} file={file} mime={shown?.mime ?? a.mime} bytes={shown?.bytes ?? a.bytes} />}
-      </div>
-      {showComments && <ArtifactComments artifact={a} version={n} bodyRef={bodyRef} quote={quote} onQuoteUsed={() => setQuote(null)} />}
-      </div>
+      <Threaded artifact={a} n={n} page={page} show={showThreads && mode === "view"} onShow={() => setShowThreads(true)} threads={loaded ?? []} bodyRef={bodyRef}
+        render={(onFrame) => (
+          mode === "edit" ? <ArtifactEditor key={a.id} artifact={a} onDone={() => setMode("view")} />
+            : mode === "compare" && canCompare && versions ? <ArtifactCompare artifact={a} versions={versions} n={n} />
+            : <ArtifactBody key={a.id} artifact={a} n={n} file={file} mime={shown?.mime ?? a.mime} bytes={shown?.bytes ?? a.bytes} onFrame={onFrame} />
+        )} />
       <footer className="artifact-view-foot">
         <span className="mono ellipsis" title={shown?.path}>{shown?.path ?? `library/${a.slug}/${a.file_name}`}</span>
         <span className="spacer" />
@@ -139,7 +141,9 @@ const TEXT = /\.(md|markdown|txt|csv|tsv|json|ya?ml|toml|mmd|mermaid|dot|log|htm
 const isText = (file: string, mime: string) => TEXT.test(file) || mime.startsWith("text/") || mime === "application/json" || mime === "image/svg+xml";
 
 /** The content of one version, as its kind reads best. */
-function ArtifactBody({ artifact: a, n, file, mime, bytes }: { artifact: Artifact; n: number; file: string; mime: string; bytes: number }) {
+function ArtifactBody({ artifact: a, n, file, mime, bytes, onFrame }: {
+  artifact: Artifact; n: number; file: string; mime: string; bytes: number; onFrame?: (f: HTMLIFrameElement | null) => void;
+}) {
   const pid = a.project_id;
   const url = artifactContentUrl(pid, a.id, n);
   const image = IMAGE.test(file) || mime.startsWith("image/");
@@ -155,13 +159,13 @@ function ArtifactBody({ artifact: a, n, file, mime, bytes }: { artifact: Artifac
   if (!textual) {
     return (
       <div className="empty" data-testid="artifact-file">
-        {file} · {formatBytes(bytes)}. <a href={url} download={file}>Download</a> to open it.
+        {file} · {formatBytes(bytes)}. <a {...downloadLink(url, file)}>Download</a> to open it.
       </div>
     );
   }
   if (text.error) return <div className="empty">{text.error}</div>;
   if (text.value === null) return <div className="empty">Loading…</div>;
-  if (/\.html?$/i.test(file)) return <Page artifact={a} n={n} html={text.value} />;
+  if (/\.html?$/i.test(file)) return <Page artifact={a} n={n} html={text.value} onFrame={onFrame} />;
   if (/\.(mmd|mermaid)$/i.test(file)) return <MermaidDiagram source={text.value} title={a.title} />;
   return <TextBody file={file} text={text.value} project={pid} />;
 }
@@ -181,11 +185,11 @@ function useSandboxOrigin(): string | null | undefined {
 
 /** An HTML page: live from the sandbox's own origin, its scripts running with no network, no
  *  forms, no popups and no access to the app. Without a sandbox it shows as a static document. */
-function Page({ artifact: a, n, html }: { artifact: Artifact; n: number; html: string }) {
+function Page({ artifact: a, n, html, onFrame }: { artifact: Artifact; n: number; html: string; onFrame?: (f: HTMLIFrameElement | null) => void }) {
   const origin = useSandboxOrigin();
   if (origin === undefined) return <div className="empty">Loading…</div>;
   return origin
-    ? <iframe className="artifact-frame" title={a.title} src={pageUrl(origin, a.project_id, a.id, n)} sandbox="allow-scripts" referrerPolicy="no-referrer" data-testid="artifact-frame" data-live="true" />
+    ? <iframe ref={onFrame} className="artifact-frame" title={a.title} src={pageUrl(origin, a.project_id, a.id, n)} sandbox="allow-scripts" referrerPolicy="no-referrer" data-testid="artifact-frame" data-live="true" />
     : <iframe className="artifact-frame" title={a.title} srcDoc={html} sandbox="" referrerPolicy="no-referrer" data-testid="artifact-frame" data-live="false" />;
 }
 
@@ -248,10 +252,11 @@ function formatBytes(n: number): string {
 function useFetched(url: string | null, as: "text" | "blob", type?: string): { value: string | null; error: string | null } {
   const [state, setState] = useState<{ value: string | null; error: string | null }>({ value: null, error: null });
   useEffect(() => {
-    setState({ value: null, error: null });
+    // Text stays on screen while the next version loads, so a new version paints in place.
+    setState((s) => (as === "text" && url ? { value: s.value, error: null } : { value: null, error: null }));
     if (!url) return;
     let live = true, made: string | null = null;
-    fetch(url).then(async (r) => {
+    daemonFetch(url).then(async (r) => {
       if (!r.ok) throw new Error(`Could not read it (${r.status}).`);
       const v = as === "text" ? await r.text() : (made = URL.createObjectURL(new Blob([await r.blob()], type ? { type } : {})));
       if (live) setState({ value: v, error: null });

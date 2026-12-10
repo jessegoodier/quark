@@ -763,6 +763,77 @@ function chat(projectId, role, text, extra) {
   chats.get(projectId).push({ ...entry, id: e.seq });
 }
 
+// Side chats (quarkd's side_chats): each answers on its own; briefs go to the coordinator's outbox.
+const sideChats = new Map(); // id -> { chat, messages, briefs }
+function sideChanged(c) {
+  c.chat.updated_at = now();
+  emit("side_chat.updated", { ...c.chat }, c.chat.project_id);
+}
+function sideMessage(c, role, text, extra = {}) {
+  c.messages.push({ id: nextId("scm"), chat_id: c.chat.id, role, text, sources: [], follow_ups: [], suggestions: [], brief_id: null, created_at: now(), ...extra });
+  if (role !== "status") c.chat.last_line = text.split("\n")[0].slice(0, 140);
+  sideChanged(c);
+}
+function sideStatus(c, text, briefId) { sideMessage(c, "status", text, { brief_id: briefId }); }
+function sideLive(c, text) {
+  c.live = text;
+  for (const res of c.listeners ?? []) {
+    if (text === null) { res.write("event: done\ndata: {}\n\n"); res.end(); }
+    else res.write(`data: ${JSON.stringify({ text })}\n\n`);
+  }
+  if (text === null) c.listeners = new Set();
+}
+function sideAsk(c, text) {
+  sideMessage(c, "user", text);
+  Object.assign(c.chat, { state: "busy", error: null });
+  sideChanged(c);
+  const anchor = c.chat.anchor;
+  const answer = `From what the coordinator knows, the cause is in the last run [1]${anchor ? ` of this ${anchor.kind}` : ""}; memory says to keep Safari support [2].`;
+  // Written a few words at a time, as a harness streams it.
+  const words = answer.split(" ");
+  let n = 0;
+  const tick = setInterval(() => {
+    n += 2;
+    sideLive(c, words.slice(0, n).join(" "));
+    if (n < words.length) return;
+    clearInterval(tick);
+    sideLive(c, null);
+    Object.assign(c.chat, { state: "idle", harness: "claude-code", model: "sonnet" });
+    if (c.chat.title === "New side chat") c.chat.title = "Safari regression cause";
+    sideMessage(c, "assistant", answer, {
+      sources: [{ kind: anchor?.kind ?? "worker", id: anchor?.id ?? null, title: anchor?.title ?? "Last run" }, { kind: "memory", id: null, title: "Keep Safari support" }],
+      follow_ups: ["Since when?", "Who else is affected?"],
+      suggestions: [{ action: "send_to_coordinator", text: "Ask the coordinator to fix it with a worker." }],
+    });
+  }, 120);
+}
+
+// Comment threads (quarkd's comment_threads): each answers in its own side chat. A comment with a
+// question mark asks back; one on quoted words in a text artifact rewrites them as a new version.
+const threadTimers = new Map(); // comment id -> timer
+function threadTurn(a, c, said) {
+  const sc = sideChats.get(c.chat_id);
+  sideMessage(sc, "user", said);
+  Object.assign(c, { state: "working", error: null });
+  emit("artifact.comment_updated", { ...c }, a.project_id);
+  threadTimers.set(c.id, setTimeout(() => {
+    const v = libraryVersions.get(a.id).at(-1);
+    const text = v.body.toString("utf8"), quote = c.anchor?.quote;
+    const textual = /^text\/|json|svg/.test(a.mime);
+    if (said.includes("?") || !quote || !textual || !text.includes(quote)) {
+      sideMessage(sc, "assistant", said.includes("?") ? "DevOps owns that data today. Change it anyway?" : "Noted; nothing to change there.");
+      c.state = said.includes("?") ? "needs_you" : "done";
+    } else {
+      const edit = { find: quote, replace: `${quote} (revised)` };
+      const made = publishArtifact(a.project_id, { name: a.file_name, slug: a.slug, note: `Comment: ${c.body.slice(0, 80)}`, created_by: "coordinator", body: text.replace(edit.find, edit.replace) });
+      sideMessage(sc, "assistant", "Done: revised it in place.");
+      sideStatus(sc, `Changed in v${made.artifact.current_version}`);
+      Object.assign(c, { state: "done", edits: [edit], edit_version: made.artifact.current_version, anchor: { ...c.anchor, quote: edit.replace, prefix: null, suffix: null } });
+    }
+    emit("artifact.comment_updated", { ...c }, a.project_id);
+  }, 600));
+}
+
 // Messages sent to each coordinator (quarkd's outbox), and the coordinators mid-step.
 const outboxes = new Map();
 const coordWorking = new Map();
@@ -1416,6 +1487,84 @@ function seed() {
 fetch("http://127.0.0.1:${PORT}/v1/health").then(() => { document.getElementById("net").textContent = "reached the network"; },
   () => { document.getElementById("net").textContent = "no network"; });</script>`, at: minutesAgo(120) });
   publishArtifact(quark.id, { name: "flow.mmd", title: "Dispatch flow", created_by: "coordinator", body: "graph LR\n  Issue --> Coordinator --> Worker --> PR\n", at: minutesAgo(150) });
+}
+
+// ---------------------------------------------------------------- long text (e2e/longText.spec.ts)
+
+// POST /mock/long-text adds a Project whose every free-text field is long: run-on sentences, an unbroken
+// path and a bare URL, so the overflow check can walk real screens with text no part can fit on one line.
+const LONG_PATH = "tempo/iris/sandbox/environments/development/gateway-with-the-agentic-presign-route/deploy-the-tagged-release.sh";
+const LONG_URL = "https://tempo-prism.gateway.example.com/arke/v1/agentic/presign?route=agentic-presign-route&release=v0.10.2-rc.1";
+const LONG_SENTENCE = "cut a formal release from main with the merged agentic presign route, then deploy that tagged build to the development cluster and verify it with a bearer token";
+const long = (lead) => `${lead}: ${LONG_SENTENCE} (${LONG_PATH})`;
+function seedLongText() {
+  if (projects.has("longtext")) return projects.get("longtext");
+  const proj = addProject({
+    id: "longtext", name: "Iris gateway agentic presign route rollout to the development cluster with a formal tagged release",
+    goal: long("Goal") + " " + LONG_URL,
+    repos: [{ url: "https://github.com/acme-platform-engineering/prism-iris-gateway-with-a-very-long-repository-name.git" }],
+    agent_config: { harness: "claude-code" }, created_at: minutesAgo(60), updated_at: minutesAgo(1),
+  });
+  const T = (title, state, extra = {}) => addTask(proj.id, { title, state, ...extra }, { silent: true });
+  const t1 = T(long("Ship the iris gateway release"), "running", { branch: "claude/" + LONG_PATH.replace(/[/.]/g, "-"), model: "claude-sonnet-5-5-with-a-long-model-name", updated_at: minutesAgo(2) });
+  T(long("Investigate the 401 responses"), "needs_decision", { state_note: long("Asked") + " " + LONG_URL, updated_at: minutesAgo(5) });
+  T(long("Roll out to dev"), "in_review", { pull_request_url: "https://github.com/acme/prism-deploy/pull/190", updated_at: minutesAgo(9) });
+  T(long("Old attempt"), "failed", { state_note: "Build failed: " + LONG_PATH, updated_at: minutesAgo(30) });
+  T(LONG_PATH, "queued", { updated_at: minutesAgo(40) });
+  recordDispatch(t1, "coordinator", { silent: true, ts: minutesAgo(3) });
+  transcript(t1, "user", long("Task contract") + " " + LONG_URL, { ts: minutesAgo(3) });
+  transcript(t1, "assistant", `Read \`${LONG_PATH}\` and ${LONG_URL}; ${LONG_SENTENCE}.`, { ts: minutesAgo(2) });
+  const options = [
+    { label: "Cut a formal iris release (e.g. v0.10.2) from main, then deploy that tagged build to the development cluster", consequence: long("Consequence") },
+    { label: `Deploy from main directly with ${LONG_PATH}`, consequence: LONG_URL },
+    { label: "Wait", consequence: "Nothing moves." },
+  ];
+  const id = "d-long";
+  decisions.set(id, {
+    id, number: 152, project_id: proj.id, task_id: null, state: "open", opened_at: minutesAgo(4),
+    question: "How should we get an iris-gateway build that includes the merged agentic route onto the tempo-prism gateway at " + LONG_URL + "?",
+    brief: { context: long("Context") + " " + LONG_URL, options, recommended: options[0].label, recommended_why: long("Why"),
+      asked_by: "coordinator", blocks: [t1.id, LONG_URL], evidence: [{ label: long("Evidence"), url: LONG_URL }, { label: LONG_PATH }] },
+    answer: null, answered_by: null, answered_at: null, answered_via: null, answer_why: null, outcome: null, acted_at: null,
+    rule_id: null, made_rule_id: null, bead_id: null,
+  });
+  const d = decisions.get(id);
+  chat(proj.id, "user", long("Please") + " " + LONG_URL, { ts: minutesAgo(5) });
+  chat(proj.id, "tool_call", JSON.stringify({ key: "iris", question: d.question, context: d.brief.context, options, recommended: options[0].label }),
+    { ts: minutesAgo(4), tool_name: "mcp__quark-coordinator__ask_user", tool_call_id: "lt1", tool: { kind: "other", title: "quark-coordinator: ask_user" } });
+  chat(proj.id, "tool_result", `Asked the user (decision ${d.number}).`, { ts: minutesAgo(4), tool_call_id: "lt1" });
+  chat(proj.id, "assistant", `About decision: ${d.question}\n\nRun \`${LONG_PATH}\` against ${LONG_URL}.`, { ts: minutesAgo(3) });
+  const at = minutesAgo(2);
+  const sc = { chat: { id: "sc-long", project_id: proj.id, title: d.question.slice(0, 60), anchor: { kind: "decision", id, title: d.question },
+    state: "idle", harness: "claude-code", model: "sonnet", error: null, last_line: LONG_SENTENCE, archived: false, created_at: at, updated_at: at }, messages: [], briefs: [] };
+  sideChats.set(sc.chat.id, sc);
+  sc.messages.push({ id: "scm-long-1", chat_id: sc.chat.id, role: "user", text: long("Do you understand all the steps"), sources: [], follow_ups: [], suggestions: [], brief_id: null, created_at: at });
+  sc.messages.push({ id: "scm-long-2", chat_id: sc.chat.id, role: "assistant", text: `The release workflow builds the image [1], deploy.sh rolls it out [2], and runbooks land as PRs [3]. ${LONG_URL}`,
+    sources: [
+      { kind: "decision", id, title: "open; recommends cutting v0.10.2 then deploy.sh", meta: "D-152 · asked by the coordinator 3h ago" },
+      { kind: "page", id: null, title: LONG_URL, meta: "fetched 2 minutes ago" },
+      { kind: "memory", id: null, title: "Deliverable and runbooks land as PRs in prism-deploy", meta: "runbooks land as PRs" },
+    ],
+    follow_ups: [long("Which cluster"), "Since when?"], suggestions: [{ action: "send_to_coordinator", text: long("Ask the coordinator") }], brief_id: null, created_at: at });
+  publishArtifact(proj.id, { name: "runbook.md", title: long("Runbook"), summary: long("Summary") + " " + LONG_URL, body: `# Runbook\n\n${LONG_URL}\n\n\`${LONG_PATH}\`\n`, created_by: "coordinator", at });
+  const pr = {
+    id: "pr-long", number: 154, project_id: proj.id, task_id: t1.id, provider: "github", repo: "acme-platform-engineering/prism-iris-gateway-with-a-very-long-repository-name",
+    author: "quark-bot", state: "open", title: long("Agentic presign route"), head_ref: "claude/" + LONG_PATH.replace(/\//g, "-"), base_ref: "main",
+    head_sha: "78d565f0aa", mergeable: "mergeable", checks_state: "passing", review_decision: "review_required", body: `${LONG_SENTENCE}.\n\n${LONG_URL}\n\n\`${LONG_PATH}\``,
+    checks: [{ name: "CI / " + LONG_PATH, status: "success", conclusion: null, details_url: LONG_URL, started_at: minutesAgo(5), completed_at: minutesAgo(4) }],
+    reviews: [], evidence: null, opened_at: minutesAgo(20), updated_at: minutesAgo(3), merged_at: null, closed_at: null, synced_at: minutesAgo(1), sync_error: null,
+    additions: 0, deletions: 0, changed_files: 0,
+  };
+  pr.url = `https://github.com/${pr.repo}/pull/${pr.number}`;
+  pulls.set(pr.id, pr);
+  pullDiffs.set(pr.id, "");
+  Object.assign(beadsOf(proj.id), { state: "ready", dir: "/home/mock/.quark/beads/longtext", prefix: "lt", sync_rules: [], last_sync: null });
+  addIssue(proj.id, { id: "lt-1", title: long("Issue"), description: `${LONG_SENTENCE}\n\n${LONG_URL}`, labels: ["repo:prism-iris-gateway-with-a-very-long-repository-name"] });
+  addIssue(proj.id, { id: "lt-2", title: LONG_PATH, issue_type: "bug", priority: 1 });
+  addMemoryEntry({ id: "2026-12-09-long", project_id: proj.id, text: long("Remember") + " " + LONG_URL, source: "coordinator", date: minutesAgo(50),
+    accepted_at: minutesAgo(49), accepted_by: "matt", evidence: { task_id: t1.id, task_title: t1.title, pull_request_url: LONG_URL, files: [LONG_PATH] } });
+  emit("project.created", proj, proj.id);
+  return proj;
 }
 
 // ---------------------------------------------------------------- background activity
@@ -2141,22 +2290,54 @@ const server = http.createServer(async (req, res) => {
       const b = await readJson(req);
       if (!b?.body?.trim()) return invalid(res, "body is empty");
       const c = { id: `cmt_${Date.now().toString(36)}${list.length}`, project_id: a.project_id, artifact_id: a.id, version: b.version ?? a.current_version,
-        anchor: b.anchor ?? null, body: b.body.trim(), author: "user", state: "open", sent_to: null, sent_at: null, resolved_by: null, resolve_note: null, resolved_at: null, created_at: now() };
+        anchor: b.anchor ?? null, body: b.body.trim(), author: "user", state: "open", sent_to: null, sent_at: null, resolved_by: null, resolve_note: null, resolved_at: null, created_at: now(),
+        chat_id: null, edit_version: null, edits: [], error: null };
       libraryComments.set(a.id, [...list, c]);
+      if (b.thread) {
+        // A comment thread: its own side chat, answered at once (quarkd's comment_threads).
+        const sc = { chat: { id: nextId("sc"), project_id: a.project_id, title: c.body.slice(0, 140), anchor: { kind: "artifact-comment", id: c.id, title: a.title }, state: "idle",
+          harness: null, model: null, error: null, last_line: null, archived: false, created_at: now(), updated_at: now() }, messages: [], briefs: [] };
+        sideChats.set(sc.chat.id, sc);
+        c.chat_id = sc.chat.id;
+        emit("artifact.commented", { ...c }, a.project_id);
+        threadTurn(a, c, c.body);
+        return send(res, 201, { ...c });
+      }
       emit("artifact.commented", { ...c }, a.project_id);
       return send(res, 201, c);
     }
   }
-  if ((r = m(/^\/v1\/projects\/([^/]+)\/artifacts\/([^/]+)\/comments\/([^/:]+):(send|resolve|reopen)$/)) && req.method === "POST") {
+  if ((r = m(/^\/v1\/projects\/([^/]+)\/artifacts\/([^/]+)\/comments\/([^/:]+):(send|resolve|reopen|reply|stop|undo)$/)) && req.method === "POST") {
     const a = artifactOf(decodeURIComponent(r[1]), decodeURIComponent(r[2]));
     const c = a && (libraryComments.get(a.id) ?? []).find((x) => x.id === decodeURIComponent(r[3]));
     if (!c) return notFound(res);
     const b = (await readJson(req)) ?? {};
     if (r[4] === "send") Object.assign(c, { sent_to: b.to, sent_at: now(), state: c.state === "resolved" ? "resolved" : "sent" });
     if (r[4] === "resolve") Object.assign(c, { state: "resolved", resolved_by: b.by ?? "user", resolve_note: b.note ?? null, resolved_at: now() });
-    if (r[4] === "reopen") Object.assign(c, { state: c.sent_to ? "sent" : "open", resolved_by: null, resolve_note: null, resolved_at: null });
+    if (r[4] === "reopen") Object.assign(c, { state: c.chat_id ? "done" : c.sent_to ? "sent" : "open", resolved_by: null, resolve_note: null, resolved_at: null });
+    if (r[4] === "reply") {
+      if (!c.chat_id) return invalid(res, "this comment is not a thread Quark answers");
+      if (c.state === "working" || c.state === "queued") return send(res, 409, { error: { code: "busy", message: "Quark is still on this thread; stop it or wait" } });
+      if (!b.text?.trim()) return invalid(res, "the reply is empty");
+      threadTurn(a, c, b.text.trim());
+      return send(res, 200, { ...c });
+    }
+    if (r[4] === "stop") {
+      clearTimeout(threadTimers.get(c.id));
+      sideStatus(sideChats.get(c.chat_id), "Stopped");
+      c.state = "needs_you";
+    }
+    if (r[4] === "undo") {
+      if (!c.edits?.length) return invalid(res, "this thread has no change to undo");
+      const v = libraryVersions.get(a.id).at(-1);
+      let text = v.body.toString("utf8");
+      for (const e of [...c.edits].reverse()) text = text.replace(e.replace, e.find);
+      const made = publishArtifact(a.project_id, { name: a.file_name, slug: a.slug, note: `Undid a comment's change: ${c.body.slice(0, 80)}`, created_by: "coordinator", body: text });
+      sideStatus(sideChats.get(c.chat_id), `Undone in v${made.artifact.current_version}`);
+      Object.assign(c, { edits: [], edit_version: null, state: "done" });
+    }
     emit("artifact.comment_updated", { ...c }, a.project_id);
-    return send(res, 200, c);
+    return send(res, 200, { ...c });
   }
   if ((r = m(/^\/v1\/projects\/([^/]+)\/artifacts\/([^/]+)\/versions\/(\d+)\/content$/)) && req.method === "GET") {
     const a = artifactOf(decodeURIComponent(r[1]), decodeURIComponent(r[2]));
@@ -2340,6 +2521,110 @@ const server = http.createServer(async (req, res) => {
       beadsChanged(pid, "forget");
       return send(res, 204);
     }
+  }
+  // Side chats: a second conversation about one thing; it answers on its own and hands back briefs.
+  if ((r = m(/^\/v1\/projects\/([^/]+)\/side-chats$/))) {
+    const proj = projects.get(decodeURIComponent(r[1]));
+    if (!proj) return notFound(res);
+    if (req.method === "GET") {
+      const archived = url.searchParams.get("archived") === "true";
+      return send(res, 200, [...sideChats.values()].filter((c) => c.chat.project_id === proj.id && c.chat.archived === archived && c.chat.anchor?.kind !== "artifact-comment")
+        .map((c) => c.chat).sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
+    }
+    if (req.method === "POST") {
+      const b = (await readJson(req)) ?? {};
+      const text = b.text?.trim();
+      const at = now();
+      const title = (b.title?.trim() || text?.split("\n")[0] || b.anchor?.title || "New side chat").slice(0, 60);
+      const c = { chat: { id: nextId("sc"), project_id: proj.id, title, anchor: b.anchor ?? null, state: "idle", harness: null, model: null, error: null, last_line: null, archived: false, created_at: at, updated_at: at }, messages: [], briefs: [] };
+      sideChats.set(c.chat.id, c);
+      if (text) sideAsk(c, text); else sideChanged(c);
+      return send(res, 201, c.chat);
+    }
+  }
+  if ((r = m(/^\/v1\/side-chats\/([^/]+)\/live$/)) && req.method === "GET") {
+    const c = sideChats.get(decodeURIComponent(r[1]));
+    if (!c) return notFound(res);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", ...cors });
+    if (c.live == null) { res.write("event: done\ndata: {}\n\n"); return res.end(); }
+    res.write(`data: ${JSON.stringify({ text: c.live })}\n\n`);
+    (c.listeners ??= new Set()).add(res);
+    req.on("close", () => c.listeners?.delete(res));
+    return;
+  }
+  if ((r = m(/^\/v1\/side-chats\/([^/]+)$/))) {
+    const c = sideChats.get(decodeURIComponent(r[1]));
+    if (!c) return notFound(res);
+    if (req.method === "GET") {
+      for (const b of c.briefs) {
+        const msg = b.outbox_id ? outboxes.get(c.chat.project_id)?.get(b.outbox_id) : null;
+        if (b.state === "queued" && msg?.state === "sent") { b.state = "delivered"; sideStatus(c, "Delivered to the coordinator", b.id); }
+      }
+      return send(res, 200, c);
+    }
+    if (req.method === "PATCH") {
+      const b = (await readJson(req)) ?? {};
+      if (b.title?.trim()) c.chat.title = b.title.trim();
+      if (typeof b.archived === "boolean") c.chat.archived = b.archived;
+      sideChanged(c);
+      return send(res, 200, c.chat);
+    }
+  }
+  if ((r = m(/^\/v1\/side-chats\/([^/]+)\/(messages|briefs)$/)) && req.method === "POST") {
+    const c = sideChats.get(decodeURIComponent(r[1]));
+    if (!c) return notFound(res);
+    const b = (await readJson(req)) ?? {};
+    if (r[2] === "messages") {
+      if (!b.text?.trim()) return invalid(res, "the message is empty");
+      if (c.chat.state === "busy") return send(res, 409, { error: { code: "busy", message: "the side chat is still answering; wait for it" } });
+      sideAsk(c, b.text.trim());
+      return send(res, 202, c.chat);
+    }
+    if (!c.messages.some((x) => x.role === "user") && !b.ask) return invalid(res, "ask the side chat something first; there is nothing to brief yet");
+    const update = c.briefs.some((x) => x.sent_at);
+    const firstAsk = c.messages.find((x) => x.role === "user")?.text ?? c.chat.title;
+    const brief = { id: nextId("scb"), chat_id: c.chat.id, project_id: c.chat.project_id, intent: b.intent ?? "do",
+      ask: b.ask ?? `Look into: ${firstAsk.split("\n")[0]}`, because: b.ask ? [] : ["The side chat found the cause in the worker's last run [1]"],
+      still_open: [], options: [], sources: b.ask ? [] : [{ kind: "worker", id: null, title: "Last run" }], state: "draft", update,
+      outbox_id: null, decision_id: null, error: null, sent_at: null, created_at: now() };
+    c.briefs.push(brief);
+    sideChanged(c);
+    return send(res, 201, brief);
+  }
+  if ((r = m(/^\/v1\/side-chats\/([^/]+)\/briefs\/([^/:]+):(send|withdraw)$/)) && req.method === "POST") {
+    const c = sideChats.get(decodeURIComponent(r[1]));
+    const brief = c?.briefs.find((x) => x.id === decodeURIComponent(r[2]));
+    if (!c || !brief) return notFound(res);
+    if (r[3] === "withdraw") {
+      if (brief.outbox_id) { const msg = outboxes.get(c.chat.project_id)?.get(brief.outbox_id); if (msg && msg.state === "queued") setOutbox(msg, "cancelled"); }
+      brief.state = "withdrawn";
+      sideStatus(c, "Withdrawn", brief.id);
+      return send(res, 200, brief);
+    }
+    const b = (await readJson(req)) ?? {};
+    if (!b.ask?.trim()) return invalid(res, "the brief's ask is empty");
+    if (b.intent === "decide" && (b.options ?? []).length < 2) return invalid(res, "a decision needs at least two options");
+    Object.assign(brief, { intent: b.intent, ask: b.ask.trim(), because: b.because ?? [], still_open: b.still_open ?? [], options: b.options ?? [], sent_at: now() });
+    const word = { do: "Do this", context: "For context", remember: "Remember", decide: "Needs a decision" }[brief.intent];
+    const text = [`${brief.update ? "Update" : "Brief"} from side chat ${c.chat.id} "${c.chat.title}" [${word}]`, `Ask: ${brief.ask}`,
+      ...(brief.because.length ? ["Because:", ...brief.because.map((x) => `- ${x}`)] : []),
+      ...(brief.still_open.length ? ["Still open:", ...brief.still_open.map((x) => `- ${x}`)] : []),
+      `(Ask it for more with read_side_chat id ${c.chat.id}; report what you do about it with side_chat_status.)`].join("\n");
+    if (brief.intent === "do" || brief.intent === "context") {
+      const msg = outboxMessage(c.chat.project_id, text, "queued");
+      brief.outbox_id = msg.id;
+      brief.state = "queued";
+      sideStatus(c, "Queued for the coordinator's next turn", brief.id);
+      setTimeout(() => {
+        if (msg.state !== "queued") return;
+        deliverMessage(msg);
+        setTimeout(() => sideStatus(c, "Started a worker on it", brief.id), 400);
+      }, 1500);
+    } else {
+      brief.state = "delivered";
+      sideStatus(c, brief.intent === "remember" ? "Proposed for Project memory; you review it in Memory" : "Asked you as a decision", brief.id);
+    }
+    return send(res, 200, brief);
   }
   if ((r = m(/^\/v1\/issue-drafts\/([^/:]+)$/)) && req.method === "PUT") {
     const d = issueDrafts.get(decodeURIComponent(r[1]));
@@ -2858,6 +3143,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, pr);
     }
   }
+  if (p === "/mock/long-text" && req.method === "POST") return send(res, 201, seedLongText());
   if (p === "/mock/pr-comments" && req.method === "GET") return send(res, 200, prComments);
   // Its base moves on: the next merge rebases it first, as the native engine's guarded merge does.
   if ((r = m(/^\/mock\/pull-requests\/([^/]+)\/behind$/)) && req.method === "POST") {
@@ -2932,6 +3218,7 @@ if (!QUIET) {
 }
 server.listen(PORT, "127.0.0.1", () => console.log(`mock quarkd on http://127.0.0.1:${PORT}${QUIET ? " (quiet)" : ""}`));
 
+const PICKER = fs.readFileSync(path.join(here, "../../crates/quarkd/src/sandbox_picker.js"), "utf8");
 // The library's page sandbox, as quarkd runs it: its own origin, pages only, scripts with no network.
 const PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'; sandbox allow-scripts";
 http.createServer((req, res) => {
@@ -2940,5 +3227,8 @@ http.createServer((req, res) => {
   const v = a && libraryVersions.get(a.id).find((x) => x.n === Number(m[3]));
   if (!v || v.mime !== "text/html") { res.writeHead(404); return res.end("not a page in this library"); }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
-  res.end(v.body);
+  // quarkd adds the comment picker before </body> (sandbox::with_picker).
+  const html = v.body.toString("utf8"), script = `<script data-quark-picker>${PICKER}</script>`;
+  const at = html.toLowerCase().lastIndexOf("</body>");
+  res.end(at < 0 ? html + script : html.slice(0, at) + script + html.slice(at));
 }).listen(SANDBOX_PORT, "127.0.0.1");

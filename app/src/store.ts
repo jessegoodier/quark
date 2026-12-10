@@ -3,7 +3,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import {
   Account, AccountQuotaChanged, api, Artifact, ArtifactChanged, ArtifactComment, apiMismatch, BeadsStatus, Capabilities, CheckUpdated, Collection, DaemonEvent, Decision, DispatchRecord, Health, IssueDraft, MemoryProposal, NotAvailable, Notice, Preferences, Project, PullRequest,
-  OutboxMessage, ReviewUpdated, setAuthExpiredHandler, setWorkspaceAsleepHandler, StandingRule, Task, TerminalOutput, TranscriptEntry, TranscriptItem, TRANSCRIPT_PAGE, WorkspaceAsleepError, wsUrl,
+  COMMENT_THREAD_ANCHOR, OutboxMessage, ReviewUpdated, setAuthExpiredHandler, setWorkspaceAsleepHandler, SideChat, socketUrl, StandingRule, Task, TerminalOutput, TranscriptEntry, TranscriptItem, TRANSCRIPT_PAGE, WorkspaceAsleepError,
 } from "./api";
 
 export interface AppState {
@@ -65,6 +65,11 @@ export interface AppState {
   issueSeed: { project_id: string; text: string } | null;
   /** What the automation engine told you since the app connected, oldest first, the last `NOTICES_KEPT`. */
   notices: (Notice & { seq: number; ts: string })[];
+  /** Side chats by id, archived ones included, for the Projects whose chats were loaded (`sideChatsLoaded`). */
+  sideChats: Record<string, SideChat>;
+  sideChatsLoaded: Record<string, boolean>;
+  /** Count of `side_chat.updated` events per side chat, so an open one refetches its messages. */
+  sideChatActivity: Record<string, number>;
 }
 
 export const NOTICES_KEPT = 50;
@@ -76,6 +81,7 @@ export const initialState: AppState = {
   accounts: {}, accountOrder: [], accountsAvailable: null,
   collections: [], collectionsAvailable: null, preferences: { group_by_collection: true },
   beads: {}, beadsActivity: {}, issueDrafts: {}, issueSeed: null, notices: [],
+  sideChats: {}, sideChatsLoaded: {}, sideChatActivity: {},
 };
 
 export const DEFAULT_CAPABILITIES: Capabilities = {
@@ -178,6 +184,17 @@ export function applyEvent(s: AppState, e: DaemonEvent): AppState {
       const c = p as ArtifactComment | undefined;
       if (typeof c?.id !== "string" || !(c.artifact_id in s.artifactComments)) return s; // loaded on demand
       return { ...s, artifactComments: { ...s.artifactComments, [c.artifact_id]: upsertById(s.artifactComments[c.artifact_id], c) } };
+    }
+    case "side_chat.updated": {
+      const c = p as SideChat | undefined;
+      if (typeof c?.id !== "string") return s;
+      // A comment thread's chat shows in its thread, not the Chats list: only say it changed.
+      if ((c.anchor?.kind as string | undefined) === COMMENT_THREAD_ANCHOR) return { ...s, sideChatActivity: { ...s.sideChatActivity, [c.id]: (s.sideChatActivity[c.id] ?? 0) + 1 } };
+      return {
+        ...s,
+        sideChats: { ...s.sideChats, [c.id]: c },
+        sideChatActivity: { ...s.sideChatActivity, [c.id]: (s.sideChatActivity[c.id] ?? 0) + 1 },
+      };
     }
     case "coordinator.message": {
       // Transcript entries are identified by the seq of the event that carried them.
@@ -363,6 +380,19 @@ export async function refreshSnapshots() {
 /** Records an artifact the daemon returned, ahead of its event. */
 export function putArtifact(a: Artifact) {
   set({ artifacts: { ...state.artifacts, [a.id]: a } });
+}
+
+/** Loads a Project's side chats, archived ones too; `side_chat.updated` events keep them current. */
+export async function loadSideChats(pid: string): Promise<void> {
+  const [open, archived] = await Promise.all([api.sideChats(pid), api.sideChats(pid, true)]);
+  const sideChats = { ...state.sideChats };
+  for (const c of [...open, ...archived]) sideChats[c.id] = c;
+  set({ sideChats, sideChatsLoaded: { ...state.sideChatsLoaded, [pid]: true } });
+}
+
+/** Records a side chat the daemon returned, ahead of its event. */
+export function putSideChat(c: SideChat) {
+  set({ sideChats: { ...state.sideChats, [c.id]: c } });
 }
 
 /** Loads an artifact's comments; `artifact.comment*` events keep them current. */
@@ -729,7 +759,18 @@ async function probeAndReconnect(gen: number) {
 
 function connect(cursor: number | null) {
   const gen = generation;
-  const sock = new WebSocket(wsUrl("/v1/events" + (cursor === null ? "" : `?cursor=${cursor}`)));
+  socketUrl("/v1/events" + (cursor === null ? "" : `?cursor=${cursor}`))
+    .then((url) => { if (gen === generation) openSocket(url, gen); })
+    .catch((err) => {
+      if (gen !== generation) return;
+      set({ connected: false, error: String(err?.message ?? err) });
+      setTimeout(() => { if (gen === generation) connect(cursor); }, backoff);
+      backoff = Math.min(backoff * 2, 5000);
+    });
+}
+
+function openSocket(url: string, gen: number) {
+  const sock = new WebSocket(url);
   ws = sock;
   sock.onopen = () => { backoff = 250; set({ connected: true, error: null }); };
   sock.onmessage = (m) => {

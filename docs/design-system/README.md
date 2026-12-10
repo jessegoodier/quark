@@ -61,7 +61,7 @@ Quark names the coding agent behind each worker with that vendor's mark (Claude 
 
 ## Iconography
 
-Use the `Icon` component: 16px outline glyphs on a 16 grid, `stroke-width` 1.8, round caps and joins, `currentColor`. It is the same set as the app's `ui/Icon.tsx`; add a glyph to both when a screen needs a new one, never hand-draw SVG in a screen. Icon-only buttons are `IconButton`, which requires a label. No emoji anywhere. Product marks are not icons: they come from the Logos assets below.
+Use the `Icon` component: 16px outline glyphs on a 16 grid, `stroke-width` 1.8, round caps and joins, `currentColor`. It is the same set as the app's `ui/Icon.tsx`; add a glyph to both when a screen needs a new one, never hand-draw SVG in a screen. An icon never shrinks in a flex row (the text beside it truncates instead), and a text glyph (☁, ✕, ●) never stands in for an icon. Icon-only buttons are `IconButton`, which requires a label. No emoji anywhere. Product marks are not icons: they come from the Logos assets below.
 
 ## Artifacts and the Library
 
@@ -93,6 +93,37 @@ A project's **Settings** is one page of seven groups, in the order a project is 
 - Each group is a `SettingGroup` of `SettingRow`s. Controls are the shared ones (`Select`, `TextInput`, `SegmentedControl`, `Badge`, and the app's `Toggle` switch); a setting's tags say Changed, Commits to project repo, or what needs a look.
 - Never ask people to edit a config file by hand: a setting the coordinator keeps (verification gates) is shown read-only with a way to ask the coordinator for the change.
 
+## Side chats
+
+A **side chat** is a separate conversation with the coordinator about one thing: a decision, issue, worker, PR, artifact, or nothing in particular. It never enters or interrupts the main coordinator conversation. Call it a "side chat", never a "thread", "fork" or "DM".
+
+- **Three lanes.** The main coordinator is for directing work, side chats are for discussing, and the inbox is for things to keep in mind. Every input in the app belongs to one lane; a screen never opens a second main chat.
+- **Starting.** `DiscussButton` on the object ("Discuss"), or the `side-chat` item in the new-tab menu. The chat opens as a closable project panel tab, anchored by an `ObjectRef` of the object it is about.
+- **Finding.** The Chats list is `ChatRow`s: title, anchor, last line, `StatePill`, age.
+- **Answers** are `CitedAnswer`s: numbered `Cite` chips point at the sources (files, PRs, memories, decisions) listed under the answer, then follow-up chips. A side chat reads and suggests only; any action is a `SuggestionCard` the person confirms.
+- **Handing back** is a `BriefCard`, never the transcript. It has Ask, Because, Still open and Sources, and one intent from a `SegmentedControl`: **Do this** (queued for the coordinator's next turn), **For context** (coordinator inbox), **Remember** (project memory), **Needs a decision** (a decision with options). The person edits it before it goes. **Send update** sends only what changed since the last brief.
+- **While it waits**, a brief queued for a busy coordinator shows as a `QueuedNote` above the main composer, with Edit and Withdraw.
+- **Status comes back** as a `Trail` of `StepRow`s on the brief and in the side chat: queued, picked up, worker started, PR opened, done.
+- Typing `@` in the main composer offers side chats; picking one attaches its latest brief as an `ObjectRef` of kind `side-chat`.
+
+**State.** Every state has a shape and a word, so color is never the only signal: busy is a dot, needs you a diamond, done a ring, queued a dashed ring, failed a square, idle a flat dot. Use `StatePill` (or `StateShape` alone in tight rows).
+
+**Comment threads follow this design.** A comment thread on an artifact is a side chat anchored to the quoted words or a pinned element: the same `CitedAnswer` replies, `StatePill` states and `StepRow` trail. Unlike a side chat it acts: Quark answers every comment at once and makes the change as a new version that paints in place, so there is no brief and no recipient to choose. Threads sit in the artifact's margin (`CommentThread`, `ThreadCard`, `CommentPin`), level with their spots; see `components/CommentThread`.
+
+## Long text
+
+Names, titles, questions, options, paths and URLs come from people and agents, so any of them can be longer than its box. Text never runs past an edge, onto a neighbour, or stops mid-letter. Each place that shows unbounded text follows one of these rules:
+
+- **Names truncate.** A name or label on one line (a chip, tab, `Badge`, `FilterChip`, `StatePill`, button label, row title, header title, project name) truncates with an ellipsis, and its full text shows on hover once it is cut. Chips and badges are at most 240px wide.
+- **Previews clamp.** A card's summary, a row's question or a context paragraph clamps to 2 or 3 lines; the full text is one click away.
+- **Answers wrap.** Words people must read whole to act on (a decision's options, follow-up questions, a reply, a brief) wrap onto more lines and never truncate. A decision's options are buttons that grow taller, not wider.
+- **Long tokens break.** A path, URL, branch or id longer than its box breaks anywhere rather than overflowing. Code blocks and tables scroll sideways inside their own box instead.
+- **Controls keep their size.** In a header bar or row, buttons, pills, counts and timestamps keep their width; the title gives way first, then secondary meta. Meta gives way before a title (a source chip's meta truncates before its title). Where even that cannot fit, a part steps aside (a project's tabs move to their own row, a status pill keeps its shape and drops its word) rather than overlap.
+- **Flex children shrink.** A text part inside a flex or grid row has a zero minimum width, so it can shrink instead of pushing the row wider than its parent. Start-aligned stacks cap their children at the stack's width.
+- **Never dim to fit.** Cut text keeps its color; no fades or opacity masks over the end of a line.
+
+In the app these rules live in `ui/Fit` (truncate or clamp with the full text on hover), `Button` (one line, or `wrap` for answers), the chip parts, and a base rule that lets long words break. `e2e/longText.spec.ts` walks every screen with a project whose every field is long and fails on any text that spills, overlaps or is cut.
+
 ## Token names in the app
 
 The app (`app/src/styles.css`) predates these names and computes most surfaces with `color-mix`. Use this map when moving a value between a mock and the app; new app code should prefer the semantic meaning in the left column.
@@ -120,6 +151,7 @@ The app (`app/src/styles.css`) predates these names and computes most surfaces w
 | `diff-*` | `--diff-*` | Same names |
 | `kind-*` | `.artifact-mark-*` tones | |
 | `mark`, `mark-line` | none yet | |
+| `ok-line`, `busy-line` | none yet | Borders for done and busy states in side chat parts |
 | `radius-sm` / `radius-md` / `radius-xl` | `--radius-s` (6px) / `--radius-m` / `--radius-l` | The app's small radius is 6px, the system's 4px |
 | `control-sm` / `control-md` | `--control-height` (32px) | IconButton is 30px in both |
 | `font-sans`, `font-mono` | `--sans`, `--mono` | Same stacks |

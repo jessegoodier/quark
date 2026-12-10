@@ -55,6 +55,15 @@ async fn workspace(store: &Arc<Store>, project: &ProjectId) -> Result<WorkspaceR
     })
 }
 
+fn side_chat_error(e: crate::side_chats::SideChatError) -> CoreError {
+    use crate::side_chats::SideChatError as E;
+    match e {
+        E::NotFound => CoreError::NotFound("no such side chat in this Project".into()),
+        E::Invalid(m) | E::Busy(m) => CoreError::Invalid(m),
+        e => CoreError::Backend(e.to_string()),
+    }
+}
+
 fn core(e: EngineError) -> CoreError {
     match e {
         EngineError::Invalid(m) => CoreError::Invalid(m),
@@ -278,6 +287,7 @@ pub struct EngineHands {
     store: Arc<Store>,
     engine: Arc<dyn EngineAdapter>,
     channels: Option<Arc<quark_triggers::Engine>>,
+    side_chats: Option<Arc<crate::side_chats::SideChats>>,
 }
 
 impl EngineHands {
@@ -286,7 +296,14 @@ impl EngineHands {
             store,
             engine,
             channels: None,
+            side_chats: None,
         }
+    }
+
+    /// Answer `read_side_chat` and `side_chat_status` through `side_chats`.
+    pub fn with_side_chats(mut self, side_chats: Arc<crate::side_chats::SideChats>) -> Self {
+        self.side_chats = Some(side_chats);
+        self
     }
 
     /// Acknowledge channel messages through `channels` (slice 7), when it
@@ -552,11 +569,12 @@ fn artifact_text(
     out
 }
 
-/// An artifact's unresolved comments, for whoever revises it.
+/// An artifact's unresolved comments, for whoever revises it. Comment
+/// threads are left out: Quark answers those itself.
 pub(crate) fn comment_lines(comments: &[quark_systems::ArtifactComment]) -> String {
     let open: Vec<_> = comments
         .iter()
-        .filter(|c| c.state != quark_systems::CommentState::Resolved)
+        .filter(|c| c.state != quark_systems::CommentState::Resolved && !c.is_thread())
         .collect();
     if open.is_empty() {
         return String::new();
@@ -1105,6 +1123,29 @@ impl Hands for EngineHands {
                     c.id
                 ))
             }
+            ToolCall::ReadSideChat { id, question } => {
+                let chats = self.side_chats.as_ref().ok_or_else(|| {
+                    CoreError::Invalid("side chats are off in this daemon".into())
+                })?;
+                let answer = chats
+                    .ask_for_coordinator(&ws.project_id, id.trim(), question)
+                    .await
+                    .map_err(side_chat_error)?;
+                Ok(format!("Side chat {} answers:\n{answer}", id.trim()))
+            }
+            ToolCall::SideChatStatus { id, text } => {
+                let chats = self.side_chats.as_ref().ok_or_else(|| {
+                    CoreError::Invalid("side chats are off in this daemon".into())
+                })?;
+                chats
+                    .status(&ws.project_id, id.trim(), text)
+                    .await
+                    .map_err(side_chat_error)?;
+                Ok(format!(
+                    "Noted on side chat {}'s trail; the user sees it there.",
+                    id.trim()
+                ))
+            }
             // The coordinator answers it from the Project's prompt.
             ToolCall::LoadSkill { .. } => Err(CoreError::Invalid(
                 "load_skill is answered by the coordinator".into(),
@@ -1564,6 +1605,7 @@ mod tests {
             quote: "Pick A.".into(),
             prefix: None,
             suffix: None,
+            element: None,
         };
         let c = store
             .add_artifact_comment(&pid, &art.id, 2, Some(&anchor), "Say why A", "user")

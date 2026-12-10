@@ -33,6 +33,7 @@ pub mod pull_requests;
 mod repositories;
 mod routes;
 mod setup;
+mod side_chats;
 mod status;
 mod task_issues;
 mod terminals;
@@ -85,6 +86,8 @@ pub struct AppState {
     /// The native coordinator's wakes and turns; `None` when that engine
     /// is off.
     pub coordinator: Option<Arc<quark_coordinator::Coordinator>>,
+    /// Side chats with the coordinators; `None` serves 503 on their routes.
+    pub side_chats: Option<Arc<crate::side_chats::SideChats>>,
 }
 
 /// One API module: its routes and its part of the OpenAPI document.
@@ -224,6 +227,10 @@ const MODULES: &[Module] = &[
         router: credentials::router,
         openapi: <credentials::Api as OpenApi>::openapi,
     },
+    Module {
+        router: side_chats::router,
+        openapi: <side_chats::Api as OpenApi>::openapi,
+    },
 ];
 
 pub fn router(state: AppState) -> Router {
@@ -241,7 +248,28 @@ pub fn router_with_runtime(
     runtime: Arc<crate::runtime::DaemonRuntime>,
     extra_origins: &[String],
 ) -> Router {
+    build_router(state, runtime, extra_origins, true)
+}
+
+/// Cores provide Project terminals. Plain shells belong to local and hosted workspaces.
+pub fn core_router(
+    state: AppState,
+    runtime: Arc<crate::runtime::DaemonRuntime>,
+    extra_origins: &[String],
+) -> Router {
+    build_router(state, runtime, extra_origins, false)
+}
+
+fn build_router(
+    state: AppState,
+    runtime: Arc<crate::runtime::DaemonRuntime>,
+    extra_origins: &[String],
+    workspace_shells: bool,
+) -> Router {
     let mut router = Router::new().route("/v1/openapi.json", get(openapi::serve));
+    if workspace_shells {
+        router = router.merge(terminals::shell_router());
+    }
     for m in MODULES {
         router = router.merge((m.router)());
     }
@@ -290,6 +318,7 @@ fn cors(extra_origins: &[String]) -> CorsLayer {
         .allow_headers([
             header::CONTENT_TYPE,
             header::ACCEPT,
+            header::AUTHORIZATION,
             header::HeaderName::from_static("x-quark-wake"),
         ])
 }

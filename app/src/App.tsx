@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api, daemonUrl, isHostedPage, setDaemonUrl } from "./api";
 import { RouteView } from "./routes";
-import { resumeWorkspace, start, useCapabilities, useStore } from "./store";
+import { resumeWorkspace, useCapabilities, useStore } from "./store";
+import { StatusBar } from "./shell/StatusBar";
 import { LeftList } from "./shell/LeftList";
 import { Dock, MOD } from "./shell/Dock";
 import { ShellDrawer, ShellToggle, toggleShellDrawer } from "./shell/ShellDrawer";
@@ -9,10 +9,11 @@ import { goNextAttention, useAttention } from "./shell/NextAttention";
 import { parseRoute, useRoute } from "./nav";
 import { Palette } from "./Palette";
 import { checkFirstRun } from "./firstRun";
+import { api, remoteConnection } from "./api";
 import { markInstallSeen, seenInstall, setUpdateStatus, updateBanner, useUpdateStatus } from "./appUpdate";
 import { UpdateBannerView } from "./screens/Updates";
-import { ScreenBoundary } from "./shell/ScreenBoundary";
 import { Button } from "./ui";
+import { ScreenBoundary } from "./shell/ScreenBoundary";
 
 
 export function App() {
@@ -21,7 +22,7 @@ export function App() {
   const queue = useAttention();
   const dock = useRef<HTMLInputElement>(null);
   // The Agents tab (the project route, or a worker open in it) has the coordinator's own box; every other screen has the dock.
-  const hasDock = route.name !== "project" && route.name !== "task";
+  const hasDock = route.name !== "project" && route.name !== "task" && route.name !== "sidechat";
   const health = useStore((s) => s.health);
   const caps = useCapabilities();
   useEffect(() => { if (health) void checkFirstRun(); }, [health]);
@@ -127,46 +128,11 @@ function UpdateBar() {
   const route = useRoute();
   const status = useUpdateStatus();
   const [seen, setSeen] = useState(seenInstall());
-  const banner = route.name === "updates" ? null : updateBanner(status, seen);
+  // Updates are this computer's (the app and QuarkBar), asked of its own daemon even while the app shows a cloud data plane.
+  const banner = route.name === "updates" ? null : updateBanner(status, seen, !!remoteConnection());
   if (!banner) return null;
   const last = status?.last_install;
   const dismiss = banner.action === "open" && last ? () => { markInstallSeen(last.started_at); setSeen(last.started_at); } : undefined;
   return <UpdateBannerView banner={banner} onDismiss={dismiss}
     onInstall={() => { api.installUpdate().then(setUpdateStatus, () => { location.hash = "#/updates"; }); }} />;
-}
-
-function StatusBar() {
-  const connected = useStore((s) => s.connected);
-  const error = useStore((s) => s.error);
-  const health = useStore((s) => s.health);
-  const hosted = isHostedPage() || !!health?.hosted;
-  const [editing, setEditing] = useState(false);
-  const [url, setUrl] = useState(daemonUrl());
-
-  const save = () => {
-    setDaemonUrl(url);
-    setEditing(false);
-    void start();
-  };
-
-  return (
-    <footer className="statusbar">
-      <span className={connected ? "ok" : "bad"} data-testid="connection">● {connected ? "connected" : "disconnected"}</span>
-      {hosted ? (
-        <span className="mono" data-testid="daemon-url">{daemonUrl()}</span>
-      ) : editing ? (
-        <form className="daemon-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
-          <input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Daemon URL"
-            onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }} />
-          <button className="btn small" type="submit">Connect</button>
-        </form>
-      ) : (
-        <button className="link mono" title="Change daemon" onClick={() => { setUrl(daemonUrl()); setEditing(true); }}>{daemonUrl()}</button>
-      )}
-      {health && <span>engine {health.engine} · quarkd {health.version}</span>}
-      {error && <span className="bad ellipsis">{error}</span>}
-      <span className="spacer" />
-      <span>{typeof (window as any).__TAURI_INTERNALS__ !== "undefined" ? "desktop" : "web"}</span>
-    </footer>
-  );
 }

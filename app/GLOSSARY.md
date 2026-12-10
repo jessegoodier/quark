@@ -26,6 +26,8 @@ Adapted from the `CONTEXT.md` discipline of AgentsInTheCloud (MIT, Copyright (c)
   _Avoid_: preferences, app settings (Settings is a project's).
 - **Appearance**: System, Light or Dark. System follows the computer's setting and is the default.
   _Avoid_: theme, color scheme, dark mode (as a setting's name).
+- **Cloud**: Quark running on a team's servers instead of this computer. You sign in to a **control plane** (by its address) and connect to one of its **data planes**; the status bar shows the data plane's name while connected. Desktop app only.
+  _Avoid_: remote server, cluster, backend.
 - **Component catalogue**: the page listing every shared UI part with when to use it (`#/catalogue`).
 
 ## People and agents
@@ -90,8 +92,13 @@ Adapted from the `CONTEXT.md` discipline of AgentsInTheCloud (MIT, Copyright (c)
   _Avoid_: canvas, attachment, asset, report (as the general word).
 - **Version**: one saved state of an artifact, numbered from v1. Publishing again adds a version; Restore copies an older one as the newest.
   _Avoid_: revision, draft, snapshot.
-- **Comment**: what you write on a version of an artifact, on words you selected or on the whole thing. Send it to the coordinator or to the worker that made the artifact; the agent resolves it with a note on what it did.
+- **Comment**: what you write on a version of an artifact, on words you selected, an element you pinned, or the whole thing. Press **Comment** and Quark answers it at once, making the change itself as a new version; you never pick who answers.
   _Avoid_: annotation, note (for the comment itself), feedback.
+- **Comment thread**: a comment and Quark's replies, in the artifact's margin level with its spot. Its states: Working, Queued (another thread is rewriting that spot), Done (with the version it made, or Answered), Needs you, Failed, Resolved (folded). You **Reply**, **Resolve**, **Undo** (a new version without its change), **Stop** or **Reopen**.
+- **Side chat**: a separate conversation with the coordinator about one thing (a decision, issue, worker, pull request or artifact) or nothing in particular. It never enters or interrupts the coordinator's own conversation. It reads and suggests; anything it wants done is a suggestion you press. Start one with **Discuss** on the object, `/side` in the coordinator's box, or New side chat in the **Chats** panel tab. Its tab opens beside the coordinator.
+  _Avoid_: thread, fork, DM, sidebar, branch.
+- **Brief**: what a side chat hands the coordinator: an Ask, the facts behind it (Because), what is still open, and its sources, never the transcript. You edit it before it goes. **Do this** waits for the coordinator's next turn; **For context** goes to its inbox; **Remember** proposes a memory; **Needs a decision** opens a decision. **Send update** sends only what changed. What the coordinator does about it shows on the brief's **trail**.
+  _Avoid_: summary, handoff (that is a coordinator's), digest.
 - **Catch up**: ask the coordinator what happened since your last message, then go through open decisions one at a time. A button on Since you looked, or `/catchup`.
   _Avoid_: recap, digest (as the button), ahoy (outside the nautical persona).
 - **Status report**: ask the coordinator for what needs you, what landed, what is underway and what is next. A button on Overview, or `/status`.

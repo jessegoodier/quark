@@ -126,9 +126,9 @@ describe("hosted mode, headers, and asleep responses", () => {
     respond(200, { status: "ok", version: "0.4.1", engine: "native", last_seq: 1 });
     await api.health({ wake: true });
     const [, init] = vi.mocked(fetch).mock.calls[0];
-    const headers = init?.headers as Record<string, string>;
-    expect(headers.accept).toBe("application/json");
-    expect(headers[WAKE_HEADER]).toBe("1");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("accept")).toBe("application/json");
+    expect(headers.get(WAKE_HEADER)).toBe("1");
   });
 
   it("locks daemonUrl to location.origin when quark-hosted meta tag is present", () => {

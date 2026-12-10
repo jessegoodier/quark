@@ -2,6 +2,7 @@
 // lists the repositories A to Z then the whole project, and remembers the pick for each project.
 // The Tauri opener is stood in for by `window.__quarkDesktopOpener`, which records each open.
 import { expect, test, type Page } from "@playwright/test";
+import { findOverflows } from "./overflow";
 
 const DAEMON = "http://127.0.0.1:7392";
 const WS = "/Users/matt/.quark/projects/open-in";
@@ -65,7 +66,7 @@ test("a project without repositories opens the whole project and has no Folder s
   await expect(page.getByTestId("open-in-whole-project")).toHaveCount(0);
 });
 
-test("a long repository name is cut short in the header and kept in full in the title", async ({ page }) => {
+test("a long repository name is cut short in the header and shown in full on hover", async ({ page }) => {
   const p = await createProject("Open in long name", [{ url: `https://github.com/acme/${LONG}.git` }]);
   await page.setViewportSize({ width: 1024, height: 900 });
   await openDesktop(page, p.id);
@@ -73,8 +74,10 @@ test("a long repository name is cut short in the header and kept in full in the 
   await expect(name).toHaveText(LONG);
   const box = await name.boundingBox();
   expect(box!.width).toBeLessThanOrEqual(161);
-  expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-  await expect(page.getByTestId("open-in-primary")).toHaveAttribute("title", `Open ${WS}/repos/${LONG} in VSCodium`);
+  await name.hover();
+  await expect(name).toHaveAttribute("title", LONG);
+  const found = await findOverflows(page);
+  expect(found, JSON.stringify(found, null, 1)).toEqual([]);
 });
 
 test("the web UI links web VSCodium to the chosen folder", async ({ page, context }) => {
